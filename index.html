@@ -1,0 +1,2530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>STRIDE</title>
+<style>
+  * {
+    box-sizing: border-box;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #080a0e;
+  }
+
+  #gameCanvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    cursor: default;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+</style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. VERIFIED 46x27 GRAND WORLD V2 (BFS-proven 73 moves, 3 consolidation beats,
+  //    5 same-tile different-stride revisits, sealed 7x4 Void Prison, unique S=16 entry)
+  // =========================================================================
+  const MAP_STR = [
+    "##############################################", // y=26
+    "#################*###########................#", // y=25
+    "#############################............#...#", // y=24
+    "#############################................#", // y=23
+    "#########..#######..#########................#", // y=22
+    "########....##.###..#########................#", // y=21
+    "########....##.#.#..#########................#", // y=20
+    "########....##.#.############................#", // y=19
+    "######......##.#.#.###.######................#", // y=18
+    "######.#########.##.......###................#", // y=17
+    "######...#..#######.......####...........#...#", // y=16
+    "#####..############.......###................#", // y=15
+    "#####..###..#######.......##.................#", // y=14
+    "#######.####################.................#", // y=13
+    "##..##.#..###......#########.#...............#", // y=12
+    "##..##.#..##........########.................#", // y=11
+    "##..##..####........####..##.................#", // y=10
+    "##.###.#.###.....@..####..##.................#", // y= 9
+    "#...##.###.#.###############.#################", // y= 8
+    "#..##.#..#.#..##.##..#######.#################", // y= 7
+    "#####.##################..##...#..#.......####", // y= 6
+    "####..########.#..######..##...#..#.......####", // y= 5
+    "####..##.##....####..########..######.###.####", // y= 4
+    "########.##...##.############..######.#...####", // y= 3
+    "#######..###..#####..###..###..#######.##.####", // y= 2
+    "#######..##....#.##..###..###..###############", // y= 1
+    "##############################################", // y= 0
+  ];
+
+  const H = MAP_STR.length;
+  const W = MAP_STR[0].length;
+  const grid = Array.from({ length: H }, () => new Uint8Array(W));
+  let SPAWN = { x: 17, y: 9 };
+  let GOAL = { x: 17, y: 25 };
+
+  for (let row = 0; row < H; row++) {
+    const y = H - 1 - row;
+    const line = MAP_STR[row];
+    for (let x = 0; x < W; x++) {
+      const ch = line[x];
+      if (ch === '#') grid[y][x] = 1;
+      else if (ch === '@') SPAWN = { x, y };
+      else if (ch === '*') GOAL = { x, y };
+    }
+  }
+
+  function isSolid(x, y) {
+    if (x < 0 || x >= W || y < 0 || y >= H) return true;
+    return grid[y][x] === 1;
+  }
+
+  const MONOLITH_SET = new Set(['10,17', '29,12', '29,16', '41,16', '41,24']);
+
+  // =========================================================================
+  // 2. MONOCHROMATIC ARCHITECTURAL ZONE PALETTES (Leap Year–inspired discipline)
+  // =========================================================================
+  const ZONES = [
+    {
+      name: 'well',
+      stone0:  '#0e1319',
+      stone1:  '#151c25',
+      stone2:  '#222c3a',
+      rim:     '#7d8fa6',
+      air0:    '#1d2531',
+      air1:    '#232d3b',
+      scenery: '#2b3748',
+      scHi:    '#3b4b61',
+      mote:    'rgba(182, 198, 220, 0.34)',
+    },
+    {
+      name: 'crypt',
+      stone0:  '#0b1517',
+      stone1:  '#112023',
+      stone2:  '#1b3034',
+      rim:     '#6ea0a3',
+      air0:    '#182b2e',
+      air1:    '#1e3438',
+      scenery: '#254045',
+      scHi:    '#35585f',
+      mote:    'rgba(155, 206, 208, 0.30)',
+    },
+    {
+      name: 'prison',
+      stone0:  '#120f1c',
+      stone1:  '#1a1629',
+      stone2:  '#27213d',
+      rim:     '#9687bd',
+      air0:    '#221d33',
+      air1:    '#29233e',
+      scenery: '#332c4d',
+      scHi:    '#483f6b',
+      mote:    'rgba(190, 178, 224, 0.30)',
+    },
+    {
+      name: 'basement',
+      stone0:  '#15100c',
+      stone1:  '#201812',
+      stone2:  '#30241a',
+      rim:     '#b08e68',
+      air0:    '#292017',
+      air1:    '#31261b',
+      scenery: '#3d3022',
+      scHi:    '#544330',
+      mote:    'rgba(216, 186, 146, 0.28)',
+    },
+    {
+      name: 'cathedral',
+      stone0:  '#13120d',
+      stone1:  '#1e1c14',
+      stone2:  '#2e2b1e',
+      rim:     '#c9b378',
+      air0:    '#252319',
+      air1:    '#2d2a1e',
+      scenery: '#383425',
+      scHi:    '#504a34',
+      mote:    'rgba(232, 212, 152, 0.34)',
+    },
+  ];
+
+  function getZoneId(x, y) {
+    if (x >= 16 && x <= 18 && y >= 24 && y <= 26) return 4;
+    if (x >= 29 && y >= 8) return 4;
+    if (y >= 13 && x <= 26) return 2;
+    if (x >= 23 && y <= 7) return 3;
+    if (x >= 23 && x <= 28 && y <= 14) return 3;
+    if (y <= 6 && x >= 7 && x <= 22) return 1;
+    return 0;
+  }
+
+  function strideInk(s) {
+    if (s <= 1) return { hex: '#dbe4f0', rgb: '219, 228, 240' };
+    if (s === 2) return { hex: '#88d4f4', rgb: '136, 212, 244' };
+    if (s === 3) return { hex: '#bfb0f2', rgb: '191, 176, 242' };
+    if (s === 4) return { hex: '#f0b27a', rgb: '240, 178, 122' };
+    if (s <= 7) return { hex: '#eda4c4', rgb: '237, 164, 196' };
+    if (s === 8) return { hex: '#eed272', rgb: '238, 210, 114' };
+    if (s === 9) return { hex: '#7cd4b2', rgb: '124, 212, 178' };
+    return { hex: '#f8e68c', rgb: '248, 230, 140' };
+  }
+
+  // =========================================================================
+  // 3. PROCEDURAL LEAP YEAR–STYLE MONOCHROMATIC PIXEL-ART SPRITE ATLAS (16x16)
+  // =========================================================================
+  const T = 16;
+
+  function makeCanvas(w, h) {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    return c;
+  }
+
+  function hash2(x, y) {
+    let n = (x * 374761393 + y * 668265263) ^ 0x5bf03635;
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0);
+  }
+
+  // Hand-pixeled 5x5 bitmap glyphs for carved stone keycap reliefs (no font!)
+  const KEY_GLYPHS_5X5 = {
+    A: [
+      '.###.',
+      '#...#',
+      '#####',
+      '#...#',
+      '#...#',
+    ],
+    W: [
+      '#...#',
+      '#...#',
+      '#.#.#',
+      '##.##',
+      '#...#',
+    ],
+    D: [
+      '####.',
+      '#...#',
+      '#...#',
+      '#...#',
+      '####.',
+    ],
+    Z: [
+      '#####',
+      '...#.',
+      '..#..',
+      '.#...',
+      '#####',
+    ],
+  };
+
+  function drawBitmap(g, rows, ox, oy, col) {
+    g.fillStyle = col;
+    for (let r = 0; r < rows.length; r++) {
+      const line = rows[r];
+      for (let c = 0; c < line.length; c++) {
+        if (line[c] === '#') g.fillRect(ox + c, oy + r, 1, 1);
+      }
+    }
+  }
+
+  // Hand-drawn carved monochrome pixel-art game title "STRIDE" (ZERO system font!)
+  function bakeTitleWordmark() {
+    const LETTERS = {
+      S: [
+        '.#####.',
+        '##...##',
+        '##.....',
+        '.####..',
+        '....##.',
+        '.....##',
+        '##...##',
+        '.#####.',
+      ],
+      T: [
+        '#######',
+        '#######',
+        '..###..',
+        '..###..',
+        '..###..',
+        '..###..',
+        '..###..',
+        '..###..',
+      ],
+      R: [
+        '######.',
+        '##...##',
+        '##...##',
+        '######.',
+        '##..##.',
+        '##...##',
+        '##...##',
+        '##...##',
+      ],
+      I: [
+        '#####',
+        '#####',
+        '.###.',
+        '.###.',
+        '.###.',
+        '.###.',
+        '#####',
+        '#####',
+      ],
+      D: [
+        '#####..',
+        '##..##.',
+        '##...##',
+        '##...##',
+        '##...##',
+        '##...##',
+        '##..##.',
+        '#####..',
+      ],
+      E: [
+        '#######',
+        '##.....',
+        '##.....',
+        '#####..',
+        '##.....',
+        '##.....',
+        '##.....',
+        '#######',
+      ],
+    };
+
+    const word = ['S', 'T', 'R', 'I', 'D', 'E'];
+    const gap = 3;
+    let totalW = 0;
+    for (let i = 0; i < word.length; i++) {
+      totalW += LETTERS[word[i]][0].length + (i > 0 ? gap : 0);
+    }
+    const padX = 6;
+    const padY = 5;
+    const cw = totalW + padX * 2;
+    const ch = 8 + padY * 2 + 4; // room for stepped architectural underline
+    const c = makeCanvas(cw, ch);
+    const g = c.getContext('2d');
+
+    // Subtle dark obsidian backing slab with chiseled corners
+    g.fillStyle = 'rgba(8, 10, 14, 0.72)';
+    g.fillRect(1, 1, cw - 2, ch - 2);
+    g.fillStyle = 'rgba(125, 143, 166, 0.30)';
+    g.fillRect(1, 0, cw - 2, 1);
+    g.fillRect(0, 1, 1, ch - 2);
+    g.fillStyle = 'rgba(14, 19, 25, 0.90)';
+    g.fillRect(1, ch - 1, cw - 2, 1);
+    g.fillRect(cw - 1, 1, 1, ch - 2);
+    // Tiny carved corner rivets
+    g.fillStyle = 'rgba(201, 179, 120, 0.55)';
+    g.fillRect(2, 2, 1, 1);
+    g.fillRect(cw - 3, 2, 1, 1);
+    g.fillRect(2, ch - 3, 1, 1);
+    g.fillRect(cw - 3, ch - 3, 1, 1);
+
+    // Draw carved monochrome stone letters with top bevel highlight & drop shadow
+    let curX = padX;
+    for (const chKey of word) {
+      const bmp = LETTERS[chKey];
+      const lw = bmp[0].length;
+      const lh = bmp.length;
+      // 1px deep shadow underneath
+      drawBitmap(g, bmp, curX + 1, padY + 1, '#06080c');
+      // Main carved letter pixels with vertical stone gradient
+      for (let r = 0; r < lh; r++) {
+        const line = bmp[r];
+        for (let col = 0; col < lw; col++) {
+          if (line[col] !== '#') continue;
+          const topExposed = r === 0 || bmp[r - 1][col] !== '#';
+          const botExposed = r === lh - 1 || bmp[r + 1][col] !== '#';
+          if (topExposed) g.fillStyle = '#edf2f7';
+          else if (botExposed) g.fillStyle = '#8b9db4';
+          else g.fillStyle = '#c8d3e1';
+          g.fillRect(curX + col, padY + r, 1, 1);
+        }
+      }
+      curX += lw + gap;
+    }
+
+    // Subtle gilded stepped stride-ruler bar beneath the wordmark
+    const barY = padY + 10;
+    g.fillStyle = 'rgba(201, 179, 120, 0.52)';
+    g.fillRect(padX, barY, totalW, 1);
+    // Exponential stride tick marks (1, 2, 4, 8, 16 visual rhythm)
+    g.fillStyle = '#e5cf8e';
+    for (const tx of [0, 4, 12, 28, totalW - 1]) {
+      g.fillRect(padX + tx, barY - 1, 1, 2);
+    }
+    return c;
+  }
+  const titleWordmarkCanvas = bakeTitleWordmark();
+
+  const tileSpriteCache = new Map();
+
+  function getSolidTileSprite(zoneId, mask, variant, isRuler, isMonolith) {
+    const key = `${zoneId}|${mask}|${variant}|${isRuler ? 1 : 0}|${isMonolith ? 1 : 0}`;
+    const cached = tileSpriteCache.get(key);
+    if (cached) return cached;
+
+    const pal = ZONES[zoneId];
+    const c = makeCanvas(T, T);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    if (isMonolith) {
+      px(0, 0, T, T, pal.stone0);
+      px(1, 1, T - 2, T - 2, pal.stone1);
+      px(0, 0, T, 1, pal.rim);
+      px(0, T - 1, T, 1, pal.rim);
+      px(0, 0, 1, T, pal.rim);
+      px(T - 1, 0, 1, T, pal.rim);
+      px(2, 2, T - 4, 1, pal.stone2);
+      px(2, T - 3, T - 4, 1, pal.stone2);
+      px(2, 2, 1, T - 4, pal.stone2);
+      px(T - 3, 2, 1, T - 4, pal.stone2);
+      px(7, 4, 2, 1, pal.rim);
+      px(6, 5, 1, 1, pal.rim); px(9, 5, 1, 1, pal.rim);
+      px(5, 6, 1, 4, pal.rim); px(10, 6, 1, 4, pal.rim);
+      px(6, 10, 1, 1, pal.rim); px(9, 10, 1, 1, pal.rim);
+      px(7, 11, 2, 1, pal.rim);
+      px(7, 7, 2, 2, pal.rim);
+      tileSpriteCache.set(key, c);
+      return c;
+    }
+
+    const airT = (mask & 1) !== 0;
+    const airB = (mask & 2) !== 0;
+    const airL = (mask & 4) !== 0;
+    const airR = (mask & 8) !== 0;
+
+    px(0, 0, T, T, pal.stone0);
+
+    if (zoneId === 4) {
+      px(1, 1, 6, 6, pal.stone1);
+      px(8, 1, 7, 6, pal.stone1);
+      px(1, 8, 10, 7, pal.stone1);
+      px(12, 8, 3, 7, pal.stone1);
+      if (variant === 1) px(2, 2, 4, 1, pal.stone2);
+      if (variant === 2) px(2, 9, 6, 1, pal.stone2);
+    } else if (zoneId === 3) {
+      px(1, 1, 14, 6, pal.stone1);
+      px(1, 8, 6, 7, pal.stone1);
+      px(8, 8, 7, 7, pal.stone1);
+      px(2, 2, 1, 1, pal.stone2);
+      px(13, 2, 1, 1, pal.stone2);
+      if (variant % 2 === 0) px(9, 9, 1, 1, pal.stone2);
+    } else if (zoneId === 2) {
+      px(1, 1, 14, 14, pal.stone1);
+      px(1, 7, 14, 1, pal.stone0);
+      if (variant === 0) px(7, 1, 1, 6, pal.stone0);
+      else if (variant === 1) px(10, 8, 1, 7, pal.stone0);
+      else if (variant === 2) {
+        px(4, 3, 1, 2, pal.stone0);
+        px(5, 5, 1, 2, pal.stone0);
+      }
+    } else if (zoneId === 1) {
+      px(1, 1, 9, 4, pal.stone1);
+      px(11, 1, 4, 4, pal.stone1);
+      px(1, 6, 5, 4, pal.stone1);
+      px(7, 6, 8, 4, pal.stone1);
+      px(1, 11, 11, 4, pal.stone1);
+      px(13, 11, 2, 4, pal.stone1);
+      if (variant === 1) px(8, 7, 2, 1, pal.stone2);
+    } else {
+      px(1, 1, 7, 6, pal.stone1);
+      px(9, 1, 6, 6, pal.stone1);
+      px(1, 8, 4, 7, pal.stone1);
+      px(6, 8, 9, 7, pal.stone1);
+      if (variant === 1) px(2, 2, 3, 1, pal.stone2);
+      else if (variant === 2) {
+        px(7, 9, 4, 1, pal.stone2);
+        px(12, 3, 1, 2, pal.stone0);
+      }
+    }
+
+    if (isRuler && mask === 0) {
+      px(6, 6, 4, 4, pal.stone0);
+      px(7, 7, 2, 2, pal.stone2);
+      px(7, 5, 2, 1, pal.stone2);
+      px(7, 10, 2, 1, pal.stone2);
+      px(5, 7, 1, 2, pal.stone2);
+      px(10, 7, 1, 2, pal.stone2);
+    }
+
+    if (airT) {
+      px(0, 0, T, 2, pal.rim);
+      px(0, 2, T, 1, pal.stone2);
+      px(4, 1, 1, 2, pal.stone0);
+      px(11, 1, 1, 2, pal.stone0);
+      for (let x = 1; x < T; x += 3) px(x, 3, 1, 1, pal.stone2);
+      if (isRuler) {
+        px(6, 0, 4, 2, pal.rim);
+        px(7, 2, 2, 2, pal.rim);
+      }
+    }
+    if (airB) {
+      px(0, T - 1, T, 1, pal.rim);
+      px(0, T - 2, T, 1, pal.stone2);
+      if (variant === 0) { px(3, T - 3, 2, 1, pal.stone2); px(11, T - 3, 2, 1, pal.stone2); }
+      if (isRuler) px(7, T - 2, 2, 2, pal.rim);
+    }
+    if (airL) {
+      px(0, 0, 1, T, pal.rim);
+      px(1, 0, 1, T, pal.stone2);
+      px(0, 5, 2, 1, pal.stone0);
+      px(0, 12, 2, 1, pal.stone0);
+    }
+    if (airR) {
+      px(T - 1, 0, 1, T, pal.rim);
+      px(T - 2, 0, 1, T, pal.stone2);
+      px(T - 2, 4, 2, 1, pal.stone0);
+      px(T - 2, 11, 2, 1, pal.stone0);
+    }
+
+    if (airT && airL) px(0, 0, 2, 2, pal.rim);
+    if (airT && airR) px(T - 2, 0, 2, 2, pal.rim);
+    if (airB && airL) px(0, T - 2, 2, 2, pal.rim);
+    if (airB && airR) px(T - 2, T - 2, 2, 2, pal.rim);
+
+    tileSpriteCache.set(key, c);
+    return c;
+  }
+
+  const airSpriteCache = new Map();
+  function getAirTileSprite(zoneId, variant, hasFloorBelow, hasCeilAbove, isRulerX, isRulerY) {
+    const key = `${zoneId}|${variant}|${hasFloorBelow ? 1 : 0}|${hasCeilAbove ? 1 : 0}|${isRulerX ? 1 : 0}|${isRulerY ? 1 : 0}`;
+    const cached = airSpriteCache.get(key);
+    if (cached) return cached;
+
+    const pal = ZONES[zoneId];
+    const c = makeCanvas(T, T);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    px(0, 0, T, T, pal.air0);
+
+    if (variant === 0) {
+      px(0, 7, T, 1, pal.air1);
+      px(7, 0, 1, 7, pal.air1);
+      px(13, 8, 1, 8, pal.air1);
+    } else if (variant === 1) {
+      px(0, 7, T, 1, pal.air1);
+      px(3, 8, 1, 8, pal.air1);
+      px(11, 0, 1, 7, pal.air1);
+    } else if (variant === 2) {
+      px(0, 15, T, 1, pal.air1);
+      px(5, 4, 4, 2, pal.air1);
+    } else {
+      px(0, 7, T, 1, pal.air1);
+    }
+
+    if (hasFloorBelow) {
+      px(0, T - 1, T, 1, pal.scenery);
+      if (isRulerX) {
+        px(6, T - 3, 4, 2, pal.scHi);
+        px(7, T - 4, 2, 1, pal.scHi);
+      } else if (variant === 1 && zoneId === 0) {
+        px(3, T - 2, 2, 1, pal.scHi);
+        px(11, T - 2, 1, 1, pal.scHi);
+      } else if (variant === 2 && zoneId === 1) {
+        px(9, T - 2, 3, 1, pal.scenery);
+      }
+    }
+
+    if (hasCeilAbove) {
+      px(0, 0, T, 1, pal.stone1);
+      if (isRulerX) {
+        px(7, 1, 2, 2, pal.scHi);
+      } else if (variant === 0 && (zoneId === 0 || zoneId === 1)) {
+        px(4, 1, 1, 2, pal.scenery);
+        px(12, 1, 1, 1, pal.scenery);
+      }
+    }
+
+    if (isRulerX && isRulerY && !hasFloorBelow && !hasCeilAbove) {
+      px(7, 7, 2, 2, pal.scenery);
+    }
+
+    airSpriteCache.set(key, c);
+    return c;
+  }
+
+  // =========================================================================
+  // 4. PRE-BAKED MONOCHROMATIC SCENERY PROPS & 3 DIEGETIC STONE BAS-RELIEFS
+  // =========================================================================
+  const propSpriteCache = new Map();
+
+  function getLancetWindowSprite(zoneId) {
+    const key = `lancet|${zoneId}`;
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[zoneId];
+    const pw = 3 * T, ph = 7 * T;
+    const c = makeCanvas(pw, ph);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    for (let y = 0; y < ph; y++) {
+      let inset = 4;
+      if (y < 24) {
+        const t = (24 - y) / 24;
+        inset = Math.round(4 + t * t * 18);
+      }
+      const w = pw - inset * 2;
+      if (w > 2) {
+        px(inset, y, w, 1, pal.scenery);
+        if (w > 6) px(inset + 2, y, w - 4, 1, pal.air1);
+      }
+    }
+    for (let y = 2; y < ph; y++) {
+      let inset = 4;
+      if (y < 24) {
+        const t = (24 - y) / 24;
+        inset = Math.round(4 + t * t * 18);
+      }
+      px(inset, y, 2, 1, pal.scHi);
+      px(pw - inset - 2, y, 2, 1, pal.scHi);
+    }
+    px(Math.floor(pw / 2) - 1, 14, 2, ph - 16, pal.scHi);
+    for (let ty = 1; ty < 7; ty++) {
+      const yy = ty * T;
+      const thick = (ty % 2 === 1) ? 2 : 1;
+      px(6, yy, pw - 12, thick, pal.scHi);
+    }
+    const cx = Math.floor(pw / 2), cy = 22;
+    for (let dy = -7; dy <= 7; dy++) {
+      for (let dx = -7; dx <= 7; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= 28 && d2 <= 48) px(cx + dx, cy + dy, 1, 1, pal.scHi);
+      }
+    }
+    px(cx - 1, cy - 1, 2, 2, pal.scHi);
+    px(2, ph - 3, pw - 4, 3, pal.scHi);
+
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  function getPillarSprite(zoneId, isCapital, isBase) {
+    const key = `pillar|${zoneId}|${isCapital ? 1 : 0}|${isBase ? 1 : 0}`;
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[zoneId];
+    const c = makeCanvas(T, T);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    px(4, 0, 8, T, pal.scenery);
+    px(5, 0, 1, T, pal.air1);
+    px(8, 0, 1, T, pal.air1);
+    px(10, 0, 1, T, pal.scHi);
+    if (isCapital) {
+      px(2, 0, 12, 2, pal.scHi);
+      px(3, 2, 10, 2, pal.scenery);
+      px(2, 4, 12, 1, pal.scHi);
+    }
+    if (isBase) {
+      px(2, T - 4, 12, 4, pal.scenery);
+      px(1, T - 2, 14, 2, pal.scHi);
+    }
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  function getArchSpanSprite(zoneId, widthTiles) {
+    const key = `arch|${zoneId}|${widthTiles}`;
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[zoneId];
+    const pw = widthTiles * T, ph = T;
+    const c = makeCanvas(pw, ph);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    const half = pw / 2;
+    for (let x = 0; x < pw; x++) {
+      const nx = (x - half + 0.5) / half;
+      const archH = Math.round(2 + nx * nx * (ph - 3));
+      px(x, 0, 1, archH, pal.scenery);
+      if (archH < ph) px(x, archH - 1, 1, 1, pal.scHi);
+    }
+    px(Math.floor(half) - 2, 0, 4, 4, pal.scHi);
+
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  function getChainSprite(zoneId, hasWeight) {
+    const key = `chain|${zoneId}|${hasWeight ? 1 : 0}`;
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[zoneId];
+    const c = makeCanvas(T, T);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    const endY = hasWeight ? 9 : T;
+    for (let y = 0; y < endY; y += 4) {
+      px(7, y, 2, 3, pal.scHi);
+      px(7, y + 1, 2, 1, pal.scenery);
+    }
+    if (hasWeight) {
+      px(6, 9, 4, 2, pal.scHi);
+      px(5, 11, 6, 2, pal.scenery);
+      px(6, 13, 4, 1, pal.scHi);
+      px(7, 14, 2, 2, pal.scHi);
+    }
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  function getSpawnAltarSprite() {
+    const key = 'spawnAltar';
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[0];
+    const pw = 3 * T, ph = 3 * T;
+    const c = makeCanvas(pw, ph);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    px(5, 10, 5, ph - 10, pal.scenery);
+    px(6, 10, 1, ph - 10, pal.scHi);
+    px(pw - 10, 10, 5, ph - 10, pal.scenery);
+    px(pw - 7, 10, 1, ph - 10, pal.scHi);
+    for (let i = 0; i < 16; i++) {
+      px(5 + i, 14 - Math.floor(i * 0.7), 2, 2, pal.scHi);
+      px(pw - 7 - i, 14 - Math.floor(i * 0.7), 2, 2, pal.scHi);
+    }
+    for (let y = 6; y < ph - 4; y += 3) {
+      px(Math.floor(pw / 2) - 1, y, 2, 2, pal.scHi);
+    }
+    px(3, ph - 3, pw - 6, 3, pal.scHi);
+    px(1, ph - 1, pw - 2, 1, pal.rim);
+
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  function getNicheSprite(zoneId, kind) {
+    const key = `niche|${zoneId}|${kind}`;
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[zoneId];
+    const c = makeCanvas(T, T);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    if (kind === 'archNiche') {
+      px(4, 3, 8, 12, pal.stone1);
+      px(5, 2, 6, 1, pal.stone1);
+      px(4, 3, 1, 12, pal.scHi);
+      px(11, 3, 1, 12, pal.scHi);
+      px(5, 2, 6, 1, pal.scHi);
+      px(3, 14, 10, 2, pal.scHi);
+    } else if (kind === 'waterStreak') {
+      px(4, 0, 1, T, pal.scenery);
+      px(11, 2, 1, T - 4, pal.scenery);
+      px(4, 4, 1, 3, pal.scHi);
+    } else if (kind === 'rivetBeam') {
+      px(0, 2, T, 3, pal.scenery);
+      px(0, 2, T, 1, pal.scHi);
+      px(3, 3, 1, 1, pal.scHi);
+      px(12, 3, 1, 1, pal.scHi);
+    }
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  // Helper: sculpt a single 11x11 3D stone keycap bas-relief with 5x5 glyph
+  function drawStoneKeycap(g, kx, ky, glyphKey, pal, onSolidWall = false) {
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+    const shadow = onSolidWall ? '#070a0e' : pal.stone0;
+    const body = onSolidWall ? pal.stone2 : pal.scenery;
+    const botBevel = onSolidWall ? pal.stone0 : pal.stone1;
+    // Drop shadow (+1,+1)
+    px(kx + 1, ky + 1, 11, 11, shadow);
+    // Main raised key body
+    px(kx, ky, 11, 11, body);
+    // Top-left bevel highlight & bottom-right bevel shadow
+    px(kx, ky, 11, 1, pal.rim);
+    px(kx, ky, 1, 10, pal.scHi);
+    px(kx + 1, ky + 10, 10, 1, botBevel);
+    px(kx + 10, ky + 1, 1, 10, botBevel);
+    // Inner face
+    px(kx + 1, ky + 1, 9, 8, body);
+    // Engraved 5x5 letter with 1px dark carve shadow
+    const bmp = KEY_GLYPHS_5X5[glyphKey];
+    if (bmp) {
+      drawBitmap(g, bmp, kx + 3, ky + 4, shadow);
+      drawBitmap(g, bmp, kx + 3, ky + 3, pal.rim);
+    }
+  }
+
+  // Helper: chiseled recessed stone plaque frame
+  function drawPlaqueFrame(g, bx, by, bw, bh, pal, onSolidWall = false) {
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+    px(bx, by, bw, bh, onSolidWall ? pal.stone0 : pal.air0);
+    px(bx, by, bw, 1, pal.stone1);
+    px(bx, by, 1, bh, pal.stone1);
+    px(bx + 1, by + 1, bw - 2, 1, pal.stone0);
+    px(bx + 1, by + 1, 1, bh - 2, pal.stone0);
+    px(bx, by + bh - 1, bw, 1, onSolidWall ? pal.stone2 : pal.scHi);
+    px(bx + bw - 1, by, 1, bh, onSolidWall ? pal.stone2 : pal.scHi);
+    // Tiny chiseled corner studs
+    const studCol = onSolidWall ? pal.stone2 : pal.scenery;
+    px(bx + 2, by + 2, 2, 2, studCol);
+    px(bx + bw - 4, by + 2, 2, 2, studCol);
+    px(bx + 2, by + bh - 4, 2, 2, studCol);
+    px(bx + bw - 4, by + bh - 4, 2, 2, studCol);
+  }
+
+  // Relief 1 (Zone 1 Spawn Nave background wall, x=13..15, y=10..11): A W D Movement Bas-Relief
+  function getAwdReliefSprite(zoneId) {
+    const key = `awdRelief|${zoneId}`;
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[zoneId];
+    const pw = 3 * T, ph = 2 * T; // 48 x 32
+    const c = makeCanvas(pw, ph);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    drawPlaqueFrame(g, 3, 2, 42, 28, pal, false);
+    // Sculpted inverted-T triad without S: W centered above A and D
+    drawStoneKeycap(g, 18, 4, 'W', pal);
+    drawStoneKeycap(g, 6, 16, 'A', pal);
+    drawStoneKeycap(g, 30, 16, 'D', pal);
+    // Subtle recessed empty stone socket beneath W (visually reinforcing no-down-key axiom!)
+    px(19, 17, 9, 9, pal.stone1);
+    px(20, 18, 7, 7, pal.air0);
+    px(23, 21, 1, 1, pal.scenery);
+
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  // Relief 2 (Carved onto solid 2x2 crypt stone block x=12..13, y=5..6): Right-Click Hold Bas-Relief
+  // Strictly inset by 4px on all edges so surrounding stone-to-air collision rims stay razor-sharp!
+  function getMouseRmbReliefSprite(zoneId) {
+    const key = `rmbRelief2x2|${zoneId}`;
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[zoneId];
+    const pw = 2 * T, ph = 2 * T; // 32 x 32
+    const c = makeCanvas(pw, ph);
+    const g = c.getContext('2d');
+    const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+
+    // Inset 4px on all sides (bx=4, by=4, bw=24, bh=24) to preserve surrounding collision edges
+    drawPlaqueFrame(g, 4, 4, 24, 24, pal, true);
+
+    // Sculpted Mouse Bas-Relief centered cleanly inside 24x24 tablet (mx=8..19, my=8..24)
+    const mx = 8, my = 8;
+    // Tiny stone cord
+    px(mx + 5, my - 2, 2, 2, pal.stone2);
+    // Drop shadow (+1,+1)
+    px(mx + 2, my + 1, 9, 16, '#050b0c');
+    px(mx + 1, my + 3, 11, 12, '#050b0c');
+
+    // Main sculpted stone mouse body
+    px(mx + 2, my, 8, 16, pal.stone2);
+    px(mx + 1, my + 1, 10, 14, pal.stone2);
+    px(mx, my + 3, 12, 10, pal.stone2);
+    px(mx + 3, my + 16, 6, 1, pal.stone2);
+
+    // Left catch-light edge
+    px(mx + 2, my, 3, 1, pal.scHi);
+    px(mx, my + 3, 1, 9, pal.scHi);
+
+    // Left button (quiet recessed stone)
+    px(mx + 1, my + 2, 4, 5, pal.stone1);
+    px(mx + 2, my + 1, 3, 1, pal.stone1);
+
+    // Center divider & scroll wheel groove
+    px(mx + 5, my, 2, 8, pal.stone0);
+    px(mx + 1, my + 7, 10, 1, pal.stone0);
+
+    // RIGHT MOUSE BUTTON (proudly raised & illuminated chiseled relief!)
+    px(mx + 7, my + 1, 3, 6, pal.rim);
+    px(mx + 7, my + 2, 4, 5, pal.rim);
+    px(mx + 8, my + 2, 2, 2, '#c8e4e6');
+
+    // Lower palm highlight crease
+    px(mx + 2, my + 8, 8, 1, pal.scHi);
+
+    // Carved hold/click wave arcs radiating from Right Mouse Button
+    px(mx + 13, my + 2, 1, 3, pal.rim);
+    px(mx + 12, my + 1, 1, 1, pal.scHi);
+    px(mx + 12, my + 5, 1, 1, pal.scHi);
+    px(mx + 15, my + 1, 1, 5, pal.scHi);
+    px(mx + 14, my, 1, 1, pal.stone2);
+    px(mx + 14, my + 6, 1, 1, pal.stone2);
+
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  // Relief 3 (Carved onto solid 3x2 sanctuary stone block x=7..9, y=14..15): Z Undo Bas-Relief
+  // Positioned cleanly in lower/mid block matching user mark while preserving all outer collision rims!
+  function getZUndoReliefSprite(zoneId) {
+    const key = `zUndoReliefSolid|${zoneId}`;
+    if (propSpriteCache.has(key)) return propSpriteCache.get(key);
+    const pal = ZONES[zoneId];
+    const pw = 3 * T, ph = 2 * T; // 48 x 32
+    const c = makeCanvas(pw, ph);
+    const g = c.getContext('2d');
+
+    // Plaque inset: left/right 6px, top 9px, bottom 4px -> bx=6, by=9, bw=36, bh=19
+    drawPlaqueFrame(g, 6, 9, 36, 19, pal, true);
+
+    // Left: sculpted 11x11 stone keycap 'Z'
+    drawStoneKeycap(g, 11, 13, 'Z', pal, true);
+
+    // Right: sculpted Undo curved U-turn arrow in crisp monochrome stone relief
+    const UNDO_ICON = [
+      '..#......',
+      '.##......',
+      '#######..',
+      '.##....#.',
+      '..#.....#',
+      '........#',
+      '.......#.',
+      '...#####.',
+    ];
+    drawBitmap(g, UNDO_ICON, 27, 16, '#070a0e');
+    drawBitmap(g, UNDO_ICON, 27, 15, pal.rim);
+
+    propSpriteCache.set(key, c);
+    return c;
+  }
+
+  const SCENERY = [];
+  SCENERY.push({ type: 'lancet', x: 30, y: 12, w: 3, h: 7, zone: 4 });
+  SCENERY.push({ type: 'lancet', x: 35, y: 12, w: 3, h: 7, zone: 4 });
+  SCENERY.push({ type: 'lancet', x: 40, y: 12, w: 3, h: 7, zone: 4 });
+  for (let y = 9; y <= 25; y++) {
+    const isCap = (y === 13 || y === 17 || y === 21 || y === 25);
+    const isBase = (y === 9);
+    SCENERY.push({ type: 'pillar', x: 33, y, zone: 4, isCap, isBase });
+    SCENERY.push({ type: 'pillar', x: 38, y, zone: 4, isCap, isBase });
+  }
+  SCENERY.push({ type: 'spawnAltar', x: 16, y: 9, w: 3, h: 3, zone: 0 });
+  // Relief 1: AWD movement keys carved in Spawn Nave background wall
+  SCENERY.push({ type: 'awdRelief', x: 13, y: 10, w: 3, h: 2, zone: 0 });
+  SCENERY.push({ type: 'arch', x: 13, y: 12, w: 6, zone: 0 });
+  SCENERY.push({ type: 'niche', x: 14, y: 9, zone: 0, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: 19, y: 9, zone: 0, kind: 'archNiche' });
+
+  SCENERY.push({ type: 'arch', x: 19, y: 17, w: 3, zone: 2 });
+  SCENERY.push({ type: 'arch', x: 23, y: 17, w: 3, zone: 2 });
+  for (let y = 14; y <= 17; y++) {
+    SCENERY.push({ type: 'pillar', x: 19, y, zone: 2, isCap: y === 17, isBase: y === 14 });
+    SCENERY.push({ type: 'pillar', x: 25, y, zone: 2, isCap: y === 17, isBase: y === 14 });
+  }
+  SCENERY.push({ type: 'chain', x: 22, y: 18, zone: 2, weight: false });
+  SCENERY.push({ type: 'chain', x: 22, y: 17, zone: 2, weight: false });
+  SCENERY.push({ type: 'chain', x: 22, y: 16, zone: 2, weight: true });
+
+  SCENERY.push({ type: 'arch', x: 8, y: 21, w: 4, zone: 2 });
+  SCENERY.push({ type: 'arch', x: 9, y: 22, w: 2, zone: 2 });
+  SCENERY.push({ type: 'niche', x: 10, y: 18, zone: 2, kind: 'archNiche' });
+  SCENERY.push({ type: 'arch', x: 18, y: 22, w: 2, zone: 2 });
+  SCENERY.push({ type: 'chain', x: 14, y: 21, zone: 2, weight: false });
+  SCENERY.push({ type: 'chain', x: 14, y: 20, zone: 2, weight: true });
+
+  SCENERY.push({ type: 'arch', x: 2, y: 12, w: 2, zone: 0 });
+  SCENERY.push({ type: 'arch', x: 8, y: 12, w: 2, zone: 0 });
+  for (const [sx, y0, y1] of [[12, 7, 9], [6, 8, 12], [2, 7, 10], [5, 4, 7], [8, 1, 4], [6, 14, 17]]) {
+    for (let y = y0; y <= y1; y++) {
+      SCENERY.push({ type: 'niche', x: sx, y, zone: getZoneId(sx, y), kind: 'waterStreak' });
+    }
+  }
+
+  SCENERY.push({ type: 'arch', x: 12, y: 4, w: 2, zone: 1 });
+  SCENERY.push({ type: 'niche', x: 12, y: 1, zone: 1, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: 13, y: 1, zone: 1, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: 19, y: 1, zone: 1, kind: 'archNiche' });
+  SCENERY.push({ type: 'arch', x: 19, y: 2, w: 2, zone: 1 });
+
+  for (let y = 7; y <= 14; y++) {
+    SCENERY.push({ type: 'chain', x: 28, y, zone: 3, weight: y === 7 });
+  }
+  for (const [bx, by] of [[24, 2], [25, 2], [24, 6], [25, 6], [24, 10], [25, 10], [29, 6], [30, 6], [32, 6], [33, 6], [35, 6], [36, 6], [39, 6], [40, 6]]) {
+    SCENERY.push({ type: 'niche', x: bx, y: by, zone: 3, kind: 'rivetBeam' });
+  }
+
+  const MOTES = [];
+  {
+    const airCells = [];
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        if (grid[y][x] === 0) airCells.push([x, y]);
+      }
+    }
+    for (let i = 0; i < 64; i++) {
+      const cell = airCells[hash2(i, 91) % airCells.length];
+      MOTES.push({
+        x: cell[0] + ((hash2(i, 17) % 100) / 100 - 0.5) * 0.8,
+        y: cell[1] + ((hash2(i, 43) % 100) / 100 - 0.5) * 0.8,
+        phase: (hash2(i, 7) % 628) / 100,
+        speed: 0.25 + (hash2(i, 29) % 40) / 100,
+        zone: getZoneId(cell[0], cell[1]),
+      });
+    }
+  }
+
+  // =========================================================================
+  // 5. PROCEDURAL WEB AUDIO ENGINE
+  // =========================================================================
+  let audioCtx = null;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playTone(freq, dur, type = 'sine', vol = 0.075, delay = 0, slideTo = null) {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + dur);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(vol, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.025);
+  }
+
+  function sfxLaunch(s, isUp, phased) {
+    const base = 185 * Math.pow(1.06, Math.min(s, 16));
+    playTone(base * 0.85, 0.11, 'sine', 0.055, 0, base * (isUp ? 1.48 : 1.24));
+    if (phased) {
+      playTone(base * 1.6, 0.14, 'triangle', 0.038, 0.02, base * 1.95);
+    }
+  }
+
+  function sfxLandSoft(s) {
+    const base = 150 * Math.pow(1.04, Math.min(s, 16));
+    playTone(base * 1.15, 0.075, 'sine', 0.045, 0, base * 0.82);
+  }
+
+  function sfxFall(fall) {
+    const pent = [196, 220, 261.63, 293.66, 329.63, 392, 440, 523.25, 587.33];
+    const f = pent[Math.min(fall - 1, pent.length - 1)] || 523.25;
+    if (fall >= 16) {
+      playTone(130.81, 0.65, 'sawtooth', 0.055, 0);
+      playTone(261.63, 0.58, 'triangle', 0.075, 0.02);
+      playTone(392.00, 0.55, 'sine', 0.07, 0.045);
+      playTone(523.25, 0.62, 'sine', 0.075, 0.075);
+      playTone(659.25, 0.65, 'triangle', 0.05, 0.11);
+    } else if (fall >= 8) {
+      playTone(fall === 9 ? 146.83 : 164.81, 0.42, 'triangle', 0.07, 0);
+      playTone(fall === 9 ? 293.66 : 329.63, 0.36, 'sine', 0.07, 0.03);
+      playTone(fall === 9 ? 440.00 : 493.88, 0.38, 'sine', 0.06, 0.065);
+    } else {
+      playTone(f, 0.18, 'triangle', 0.075, 0, f * 0.96);
+      if (fall >= 3) playTone(f * 1.5, 0.15, 'sine', 0.04, 0.025);
+    }
+  }
+
+  function sfxDeathSplat() {
+    playTone(165, 0.13, 'sawtooth', 0.07, 0, 52);
+    playTone(110, 0.16, 'square', 0.045, 0.015, 38);
+    playTone(310, 0.08, 'triangle', 0.04, 0, 95);
+  }
+
+  function sfxRespawn() {
+    playTone(220, 0.12, 'sine', 0.05, 0, 340);
+  }
+
+  function sfxUndo() {
+    playTone(310, 0.075, 'sine', 0.042, 0, 230);
+  }
+
+  function sfxWin() {
+    const notes = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((n, i) => playTone(n, 0.55, 'triangle', 0.075, i * 0.07));
+  }
+
+  // =========================================================================
+  // 6. GAME STATE, JELLY SPRING PHYSICS & MOTION TIMELINE
+  // =========================================================================
+  // Intro sequence: fixed tight S=1 zoom, holds on Sealed Sanctum ★ then glides straight down to Spawn @
+  const INTRO_HOLD = 0.85;
+  const INTRO_PAN = 1.75;
+  const INTRO_TOTAL = INTRO_HOLD + INTRO_PAN;
+
+  const state = {
+    x: SPAWN.x,
+    y: SPAWN.y,
+    s: 1,
+    facing: -1,
+    history: [],
+    visited: new Set([`${SPAWN.x},${SPAWN.y}`]),
+    won: false,
+    winTime: 0,
+    winPoints: [],
+    rmbHeld: false,        // Hold right mouse button for panoramic overview!
+    keyOverviewHeld: false,
+    introT: 0,             // 0 -> INTRO_TOTAL vertical pan from Goal ★ straight down to Spawn @
+  };
+
+  const jelly = {
+    x: SPAWN.x,
+    y: SPAWN.y,
+    displayS: 1,
+    scaleX: 1,
+    scaleY: 1,
+    velScaleY: 0,
+    skewX: 0,
+    alpha: 1,
+    coreLagX: 0,
+    coreLagY: 0,
+    dead: false,
+    splatDirX: 0,
+    splatDirY: 0,
+    idleTime: 0,
+    sleepBlend: 0,
+    zzzCooldown: 0,
+    blinkTimer: 2.6,
+    blinkDur: 0,
+  };
+
+  let activeAnim = null;
+  const inputQueue = [];
+
+  const fx = {
+    shakeT: 0,
+    shakeMag: 0,
+    blackoutAlpha: 0,
+    beams: [],
+    rulers: [],
+    rings: [],
+    ghosts: [],
+    droplets: [],
+    zzzs: [],
+  };
+
+  const cam = {
+    x: SPAWN.x - 0.6,
+    y: GOAL.y,
+    ts: 100,
+    initialized: false,
+  };
+
+  function impulseJellySpring(vy) {
+    jelly.velScaleY += vy;
+  }
+
+  function spawnDroplets(wx, wy, count, rgb, burstSpeed = 3.2, dirX = 0, dirY = 0) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.45 + Math.random() * 0.9) * burstSpeed;
+      fx.droplets.push({
+        x: wx + (Math.random() - 0.5) * 0.32,
+        y: wy + (Math.random() - 0.5) * 0.32,
+        vx: Math.cos(ang) * spd - dirX * burstSpeed * 0.55,
+        vy: Math.sin(ang) * spd * 0.85 + 1.4 - dirY * burstSpeed * 0.4,
+        r: 0.06 + Math.random() * 0.085,
+        rgb,
+        t: 0,
+        maxT: 0.32 + Math.random() * 0.24,
+      });
+    }
+  }
+
+  function hasWallBetween(x1, y1, x2, y2) {
+    const steps = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
+    if (steps <= 1) return false;
+    const dx = Math.sign(x2 - x1);
+    const dy = Math.sign(y2 - y1);
+    for (let i = 1; i < steps; i++) {
+      if (isSolid(x1 + dx * i, y1 + dy * i)) return true;
+    }
+    return false;
+  }
+
+  function skipIntro() {
+    if (state.introT < INTRO_TOTAL) state.introT = INTRO_TOTAL;
+  }
+
+  function wakeUp() {
+    if (jelly.idleTime >= 3.0 || jelly.sleepBlend > 0.1) {
+      impulseJellySpring(3.8);
+    }
+    jelly.idleTime = 0;
+    jelly.sleepBlend = 0;
+    jelly.zzzCooldown = 0;
+  }
+
+  function resetGame() {
+    skipIntro();
+    state.x = SPAWN.x;
+    state.y = SPAWN.y;
+    state.s = 1;
+    state.facing = -1;
+    state.history = [];
+    state.visited = new Set([`${SPAWN.x},${SPAWN.y}`]);
+    state.won = false;
+    state.winTime = 0;
+    state.winPoints = [];
+
+    activeAnim = null;
+    inputQueue.length = 0;
+    jelly.x = SPAWN.x;
+    jelly.y = SPAWN.y;
+    jelly.displayS = 1;
+    jelly.scaleX = 1;
+    jelly.scaleY = 1;
+    jelly.velScaleY = 4.2;
+    jelly.skewX = 0;
+    jelly.alpha = 1;
+    jelly.coreLagX = 0;
+    jelly.coreLagY = 0;
+    jelly.dead = false;
+    jelly.idleTime = 0;
+    jelly.sleepBlend = 0;
+
+    fx.beams = [];
+    fx.rulers = [];
+    fx.rings = [];
+    fx.ghosts = [];
+    fx.droplets = [];
+    fx.zzzs = [];
+    fx.shakeT = 0;
+    fx.blackoutAlpha = 0;
+  }
+
+  function queueMove(dir) {
+    if (state.won) return;
+    skipIntro();
+    wakeUp();
+
+    if (activeAnim && activeAnim.kind === 'death') return;
+    if (!activeAnim) {
+      beginMove(dir);
+    } else if (inputQueue.length < 4) {
+      inputQueue.push(dir);
+    }
+  }
+
+  function beginMove(dir) {
+    if (state.won) return;
+    let tx = state.x;
+    let ty = state.y;
+    if (dir === 'L') { tx -= state.s; state.facing = -1; }
+    else if (dir === 'R') { tx += state.s; state.facing = 1; }
+    else if (dir === 'U') { ty += state.s; }
+    else return;
+
+    const prevX = state.x;
+    const prevY = state.y;
+    const prevS = state.s;
+    const ink = strideInk(prevS);
+
+    if (isSolid(tx, ty)) {
+      inputQueue.length = 0;
+      const dx = Math.sign(tx - prevX);
+      const dy = Math.sign(ty - prevY);
+      let impX, impY;
+      if (prevS === 1) {
+        impX = prevX + dx * 0.54;
+        impY = prevY + dy * 0.54;
+      } else {
+        const clampedX = Math.max(0, Math.min(W - 1, tx));
+        const clampedY = Math.max(0, Math.min(H - 1, ty));
+        impX = clampedX - dx * 0.34;
+        impY = clampedY - dy * 0.34;
+      }
+      const dist = Math.hypot(impX - prevX, impY - prevY);
+      const phased = hasWallBetween(prevX, prevY, Math.round(impX), Math.round(impY));
+      const prepDur = 0.04;
+      const travelDur = Math.min(0.24, 0.11 + dist * 0.022);
+      const splatDur = 0.20;
+      const fadeInDur = 0.085;
+      const holdDur = 0.07;
+      const fadeOutDur = 0.11;
+
+      sfxLaunch(prevS, dir === 'U', phased);
+      activeAnim = {
+        kind: 'death',
+        dir,
+        dx,
+        dy,
+        fromX: prevX,
+        fromY: prevY,
+        impX,
+        impY,
+        s: prevS,
+        ink,
+        t: 0,
+        prepDur,
+        travelDur,
+        splatDur,
+        fadeInDur,
+        holdDur,
+        fadeOutDur,
+        splatted: false,
+        respawned: false,
+        ghostAcc: 0,
+      };
+      return;
+    }
+
+    const phased = hasWallBetween(prevX, prevY, tx, ty);
+    let fy = ty;
+    while (fy > 0 && !isSolid(tx, fy - 1)) fy--;
+    const fall = ty - fy;
+    const ns = fall >= 1 ? fall : prevS;
+
+    state.history.push({
+      x: prevX,
+      y: prevY,
+      s: prevS,
+      facing: state.facing,
+      tx,
+      ty,
+      lx: tx,
+      ly: fy,
+    });
+    state.x = tx;
+    state.y = fy;
+    state.s = ns;
+    state.visited.add(`${tx},${fy}`);
+
+    const dist = Math.abs(tx - prevX) + Math.abs(ty - prevY);
+    const prepDur = 0.042;
+    const travelDur = Math.min(0.28, 0.12 + dist * 0.014);
+    const fallDur = fall >= 1 ? Math.min(0.28, 0.075 + Math.sqrt(fall) * 0.052) : 0;
+
+    sfxLaunch(prevS, dir === 'U', phased);
+    if (phased || dist > 1) {
+      fx.beams.push({ x1: prevX, y1: prevY, x2: tx, y2: ty, color: ink.hex, phased, t: 0, maxT: 0.44 });
+    }
+
+    activeAnim = {
+      kind: 'move',
+      dir,
+      fromX: prevX,
+      fromY: prevY,
+      midX: tx,
+      midY: ty,
+      toX: tx,
+      toY: fy,
+      prevS,
+      newS: ns,
+      fall,
+      phased,
+      ink,
+      t: 0,
+      prepDur,
+      travelDur,
+      fallDur,
+      ghostAcc: 0,
+    };
+  }
+
+  function finishMoveAnim(a) {
+    jelly.x = a.toX;
+    jelly.y = a.toY;
+    jelly.displayS = a.newS;
+    jelly.skewX = 0;
+    jelly.alpha = 1;
+
+    const fInk = strideInk(a.newS);
+    if (a.fall >= 1) {
+      impulseJellySpring(-(6.5 + Math.min(11, a.fall * 1.05)));
+      fx.rulers.push({ x: a.toX, yTop: a.midY, yBot: a.toY, fall: a.fall, color: fInk.hex, t: 0, maxT: 0.95 });
+      fx.rings.push({ x: a.toX, y: a.toY, color: fInk.hex, t: 0, maxT: 0.52, maxR: Math.min(2.8, 0.9 + a.fall * 0.14) });
+      spawnDroplets(a.toX, a.toY - 0.25, Math.min(10, 4 + a.fall), fInk.rgb, 2.2, 0, -1);
+      sfxFall(a.fall);
+    } else {
+      impulseJellySpring(-5.2);
+      if (a.phased) spawnDroplets(a.toX, a.toY - 0.2, 4, fInk.rgb, 1.5, 0, -1);
+      sfxLandSoft(a.newS);
+    }
+
+    if (a.toX === GOAL.x && a.toY === GOAL.y) {
+      state.won = true;
+      state.winTime = 0;
+      inputQueue.length = 0;
+      const pts = [{ x: SPAWN.x, y: SPAWN.y }];
+      for (const h of state.history) {
+        pts.push({ x: h.tx, y: h.ty });
+        if (h.ly !== h.ty) pts.push({ x: h.lx, y: h.ly });
+      }
+      state.winPoints = pts;
+      fx.rings.push({ x: a.toX, y: a.toY, color: '#f8e68c', t: 0, maxT: 1.4, maxR: 5.0 });
+      sfxWin();
+    }
+  }
+
+  function undoMove() {
+    skipIntro();
+    wakeUp();
+    inputQueue.length = 0;
+    if (activeAnim && activeAnim.kind === 'death') {
+      activeAnim = null;
+      jelly.dead = false;
+      jelly.x = state.x;
+      jelly.y = state.y;
+      jelly.alpha = 1;
+      fx.blackoutAlpha = 0;
+      impulseJellySpring(4.5);
+      sfxUndo();
+      return;
+    }
+    activeAnim = null;
+    if (state.history.length === 0) return;
+
+    // Leave a subtle fading reverse gel echo at the undone location
+    const oldInk = strideInk(jelly.displayS);
+    fx.ghosts.push({
+      x: jelly.x,
+      y: jelly.y,
+      sx: jelly.scaleX,
+      sy: jelly.scaleY,
+      rgb: oldInk.rgb,
+      alpha: 0.42,
+      t: 0,
+      maxT: 0.26,
+    });
+
+    const last = state.history.pop();
+    state.x = last.x;
+    state.y = last.y;
+    state.s = last.s;
+    state.facing = last.facing;
+    state.won = false;
+    state.winTime = 0;
+    state.winPoints = [];
+
+    jelly.x = last.x;
+    jelly.y = last.y;
+    jelly.displayS = last.s;
+    jelly.skewX = 0;
+    jelly.alpha = 1;
+    jelly.dead = false;
+    fx.blackoutAlpha = 0;
+    impulseJellySpring(5.0);
+    sfxUndo();
+  }
+
+  // =========================================================================
+  // 7. CANVAS & INPUT WIRING (Zero HUD Buttons; Hold Right-Click for Panorama)
+  // =========================================================================
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  let canvasW = window.innerWidth;
+  let canvasH = window.innerHeight;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    canvasW = window.innerWidth;
+    canvasH = window.innerHeight;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(canvasW * dpr);
+    canvas.height = Math.floor(canvasH * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Hold Right-Click -> Panoramic Overview; Release -> Smooth return to gameplay camera
+  window.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
+
+  window.addEventListener('mousedown', (e) => {
+    if (e.button === 2) {
+      e.preventDefault();
+      skipIntro();
+      state.rmbHeld = true;
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 2) {
+      state.rmbHeld = false;
+    }
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (state.rmbHeld && (e.buttons & 2) === 0) {
+      state.rmbHeld = false;
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    state.rmbHeld = false;
+    state.keyOverviewHeld = false;
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    const c = e.code;
+    if (k === 'ArrowLeft' || k === 'a' || k === 'A' || c === 'KeyA') {
+      e.preventDefault(); queueMove('L');
+    } else if (k === 'ArrowRight' || k === 'd' || k === 'D' || c === 'KeyD') {
+      e.preventDefault(); queueMove('R');
+    } else if (k === 'ArrowUp' || k === 'w' || k === 'W' || k === ' ' || c === 'KeyW' || c === 'Space') {
+      e.preventDefault(); queueMove('U');
+    } else if (k === 'z' || k === 'Z' || k === 'Backspace' || c === 'KeyZ') {
+      e.preventDefault(); undoMove();
+    } else if (k === 'r' || k === 'R' || c === 'KeyR') {
+      e.preventDefault(); resetGame();
+    } else if (k === 'm' || k === 'M' || k === 'Tab' || c === 'KeyM') {
+      e.preventDefault();
+      skipIntro();
+      state.keyOverviewHeld = true;
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    const k = e.key;
+    const c = e.code;
+    if (k === 'm' || k === 'M' || k === 'Tab' || c === 'KeyM') {
+      state.keyOverviewHeld = false;
+    }
+  });
+
+  // =========================================================================
+  // 8. PRE-BAKE FULL WORLD MONOCHROMATIC SCENE LAYER (736x432 pixel canvas)
+  // =========================================================================
+  const worldCanvas = makeCanvas(W * T, H * T);
+  const wctx = worldCanvas.getContext('2d');
+  wctx.imageSmoothingEnabled = false;
+
+  function bakeWorldCanvas() {
+    wctx.fillStyle = '#080a0e';
+    wctx.fillRect(0, 0, W * T, H * T);
+
+    // Layer 1: Solid masonry & air chamber textures
+    for (let y = 0; y < H; y++) {
+      const py = (H - 1 - y) * T;
+      for (let x = 0; x < W; x++) {
+        const px = x * T;
+        const zone = getZoneId(x, y);
+        const variant = hash2(x, y) % 4;
+        const isRulerX = ((x - SPAWN.x + 64) % 4 === 0);
+        const isRulerY = ((y - SPAWN.y + 64) % 4 === 0);
+
+        if (grid[y][x] === 1) {
+          let mask = 0;
+          if (!isSolid(x, y + 1)) mask |= 1;
+          if (!isSolid(x, y - 1)) mask |= 2;
+          if (!isSolid(x - 1, y)) mask |= 4;
+          if (!isSolid(x + 1, y)) mask |= 8;
+          const isMonolith = MONOLITH_SET.has(`${x},${y}`);
+          const spr = getSolidTileSprite(zone, mask, variant, isRulerX && isRulerY, isMonolith);
+          wctx.drawImage(spr, px, py);
+        } else {
+          const hasFloor = isSolid(x, y - 1);
+          const hasCeil = isSolid(x, y + 1);
+          const spr = getAirTileSprite(zone, variant, hasFloor, hasCeil, isRulerX, isRulerY);
+          wctx.drawImage(spr, px, py);
+        }
+      }
+    }
+
+    // Layer 2: Air-chamber architectural scenery & background bas-reliefs (Relief 1 AWD & Relief 3 Z Undo)
+    for (const item of SCENERY) {
+      if (item.type === 'lancet') {
+        const spr = getLancetWindowSprite(item.zone);
+        wctx.drawImage(spr, item.x * T, (H - 1 - (item.y + item.h - 1)) * T);
+      } else if (item.type === 'pillar' && grid[item.y][item.x] === 0) {
+        wctx.drawImage(getPillarSprite(item.zone, item.isCap, item.isBase), item.x * T, (H - 1 - item.y) * T);
+      } else if (item.type === 'arch') {
+        wctx.drawImage(getArchSpanSprite(item.zone, item.w), item.x * T, (H - 1 - item.y) * T);
+      } else if (item.type === 'chain' && grid[item.y][item.x] === 0) {
+        wctx.drawImage(getChainSprite(item.zone, item.weight), item.x * T, (H - 1 - item.y) * T);
+      } else if (item.type === 'spawnAltar') {
+        wctx.drawImage(getSpawnAltarSprite(), item.x * T, (H - 1 - (item.y + item.h - 1)) * T);
+      } else if (item.type === 'awdRelief') {
+        wctx.drawImage(getAwdReliefSprite(item.zone), item.x * T, (H - 1 - (item.y + item.h - 1)) * T);
+      } else if (item.type === 'niche' && grid[item.y][item.x] === 0) {
+        wctx.drawImage(getNicheSprite(item.zone, item.kind), item.x * T, (H - 1 - item.y) * T);
+      }
+    }
+
+    // Layer 3: Solid-wall carved bas-reliefs (inset cleanly so outer collision rims stay razor-sharp!)
+    //   - Right-Click Hold Mouse at solid 2x2 crypt stone block x=12..13, y=5..6 (zone 1)
+    //   - Z Undo at solid 3x2 sanctuary stone block x=7..9, y=14..15 (zone 2)
+    {
+      const rmbSpr = getMouseRmbReliefSprite(1);
+      wctx.drawImage(rmbSpr, 12 * T, (H - 1 - (5 + 2 - 1)) * T);
+
+      const zSpr = getZUndoReliefSprite(2);
+      wctx.drawImage(zSpr, 7 * T, (H - 1 - (14 + 2 - 1)) * T);
+    }
+
+    // Layer 4: Re-stamp floating monoliths cleanly above cathedral lancet windows
+    for (let y = 0; y < H; y++) {
+      const py = (H - 1 - y) * T;
+      for (let x = 0; x < W; x++) {
+        if (grid[y][x] === 1 && MONOLITH_SET.has(`${x},${y}`)) {
+          wctx.drawImage(getSolidTileSprite(getZoneId(x, y), 15, 0, false, true), x * T, py);
+        }
+      }
+    }
+
+    // Layer 5: Carved vertical gilded plumb-line crosses connecting ★ (17,25) straight down to Spawn (17,9)
+    for (let dy = 4; dy <= 12; dy += 4) {
+      const yy = SPAWN.y + dy;
+      if (isSolid(SPAWN.x, yy)) {
+        const px = SPAWN.x * T;
+        const py = (H - 1 - yy) * T;
+        wctx.fillStyle = 'rgba(201, 179, 120, 0.36)';
+        wctx.fillRect(px + 7, py + 4, 2, 8);
+        wctx.fillRect(px + 5, py + 7, 6, 2);
+      }
+    }
+
+    wctx.strokeStyle = 'rgba(196, 206, 222, 0.24)';
+    wctx.lineWidth = 1;
+    wctx.strokeRect(0.5, 0.5, W * T - 1, H * T - 1);
+  }
+  bakeWorldCanvas();
+
+  // =========================================================================
+  // 9. CAMERA SYSTEM (Goal -> Spawn Straight Vertical Opening Pan + S-Scaled Zoom + Hold RMB Panorama)
+  // =========================================================================
+  function worldToScreen(wx, wy) {
+    const sx = canvasW * 0.5 + (wx - cam.x) * cam.ts;
+    const sy = canvasH * 0.5 - (wy - cam.y) * cam.ts;
+    return { sx, sy };
+  }
+
+  function targetSpanForStride(s) {
+    if (s <= 1) return { w: 11.2, h: 7.2 };
+    if (s === 2) return { w: 14.8, h: 9.4 };
+    if (s === 3) return { w: 18.8, h: 11.8 };
+    if (s === 4) return { w: 23.4, h: 14.6 };
+    if (s <= 7) return { w: 28.4, h: 17.6 };
+    if (s <= 9) return { w: 34.4, h: 21.2 };
+    return { w: W, h: H };
+  }
+
+  function clampFollowCamera(tx, ty, ts) {
+    const visTilesW = canvasW / ts;
+    const visTilesH = canvasH / ts;
+    const halfW = visTilesW * 0.5;
+    const halfH = visTilesH * 0.5;
+
+    let cx = tx;
+    let cy = ty;
+
+    if (visTilesW >= W) {
+      cx = (W - 1) / 2;
+    } else {
+      const minCx = halfW - 0.5;
+      const maxCx = (W - 0.5) - halfW;
+      cx = Math.max(minCx, Math.min(maxCx, cx));
+    }
+
+    if (visTilesH >= H) {
+      cy = (H - 1) / 2;
+    } else {
+      const minCy = halfH - 0.5;
+      const maxCy = (H - 0.5) - halfH;
+      cy = Math.max(minCy, Math.min(maxCy, cy));
+    }
+    return { x: cx, y: cy, ts };
+  }
+
+  const easeInOutCubic = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2);
+  const easeOutCubic = (u) => 1 - Math.pow(1 - u, 3);
+  const easeInOutQuad = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
+
+  function computeCameraTarget() {
+    const pad = 20;
+    const availW = Math.max(200, canvasW - pad * 2);
+    const availH = Math.max(200, canvasH - pad * 2);
+    const overviewTs = Math.min(availW / W, availH / H);
+
+    const wantOverview = state.won || state.rmbHeld || state.keyOverviewHeld;
+    if (wantOverview) {
+      return {
+        x: (W - 1) / 2,
+        y: (H - 1) / 2,
+        ts: overviewTs,
+      };
+    }
+
+    // Opening vertical pan: fixed tight S=1 zoom, starts framing Goal ★ (17,25)
+    // and glides straight down the vertical axis (same X!) to Spawn @ (17,9).
+    if (state.introT < INTRO_TOTAL) {
+      const span1 = targetSpanForStride(1);
+      const ts1 = Math.max(overviewTs, Math.min(canvasW / span1.w, canvasH / span1.h));
+      const spawnCam = clampFollowCamera(SPAWN.x - 0.6, SPAWN.y + 0.55, ts1);
+      const goalCam = clampFollowCamera(spawnCam.x, GOAL.y, ts1);
+      if (state.introT <= INTRO_HOLD) {
+        return { x: spawnCam.x, y: goalCam.y, ts: ts1 };
+      }
+      const u = Math.min(1, (state.introT - INTRO_HOLD) / INTRO_PAN);
+      const eu = easeInOutCubic(u);
+      return {
+        x: spawnCam.x,
+        y: goalCam.y + (spawnCam.y - goalCam.y) * eu,
+        ts: ts1,
+      };
+    }
+
+    const span = targetSpanForStride(jelly.displayS);
+    if (span.w >= W && span.h >= H) {
+      return {
+        x: (W - 1) / 2,
+        y: (H - 1) / 2,
+        ts: overviewTs,
+      };
+    }
+
+    const ts = Math.max(overviewTs, Math.min(canvasW / span.w, canvasH / span.h));
+    const upBias = Math.max(0, (1 - (span.h - 7.2) / 14) * 0.55);
+    const tx = jelly.x - (jelly.displayS <= 1 && Math.abs(jelly.x - SPAWN.x) <= 2 ? 0.6 : 0);
+    const ty = jelly.y + upBias;
+    return clampFollowCamera(tx, ty, ts);
+  }
+
+  // =========================================================================
+  // 10. SIMULATION & ANIMATION TICK
+  // =========================================================================
+  function updateSimulation(dt, tSec) {
+    if (state.introT < INTRO_TOTAL) {
+      state.introT = Math.min(INTRO_TOTAL, state.introT + dt);
+    }
+
+    if (fx.shakeT > 0) fx.shakeT = Math.max(0, fx.shakeT - dt);
+    if (state.won) state.winTime += dt;
+
+    if (activeAnim) {
+      const prevJx = jelly.x;
+      const prevJy = jelly.y;
+
+      if (activeAnim.kind === 'move') {
+        const speedMul = inputQueue.length >= 2 ? 3.2 : (inputQueue.length === 1 ? 1.85 : 1.0);
+        activeAnim.t += dt * speedMul;
+
+        const a = activeAnim;
+        const t1End = a.prepDur;
+        const t2End = t1End + a.travelDur;
+        const t3End = t2End + a.fallDur;
+
+        if (a.t < t1End) {
+          const u = a.t / a.prepDur;
+          jelly.x = a.fromX;
+          jelly.y = a.fromY;
+          jelly.scaleY = 1 - 0.24 * Math.sin(u * Math.PI * 0.5);
+          jelly.scaleX = 1 / Math.sqrt(jelly.scaleY);
+          jelly.skewX = a.dir === 'L' ? 0.14 * u : a.dir === 'R' ? -0.14 * u : 0;
+          jelly.alpha = 1;
+        } else if (a.t < t2End) {
+          const u = (a.t - t1End) / a.travelDur;
+          if (a.dir === 'U') {
+            const eu = easeOutCubic(u);
+            const apexLift = a.fall === 0 ? Math.sin(u * Math.PI) * 0.16 : 0;
+            jelly.x = a.fromX;
+            jelly.y = a.fromY + (a.midY - a.fromY) * eu + apexLift;
+            const stretch = 1 + 0.40 * Math.sin(u * Math.PI);
+            jelly.scaleY = stretch;
+            jelly.scaleX = 1 / Math.sqrt(stretch);
+            jelly.skewX = 0;
+          } else {
+            const eu = easeInOutQuad(u);
+            const arcH = Math.min(0.92, 0.30 + a.prevS * 0.065);
+            jelly.x = a.fromX + (a.midX - a.fromX) * eu;
+            jelly.y = a.fromY + Math.sin(u * Math.PI) * arcH;
+            const stretchX = 1 + 0.34 * Math.sin(u * Math.PI);
+            jelly.scaleX = stretchX;
+            jelly.scaleY = 1 / Math.sqrt(stretchX);
+            const dirSign = a.dir === 'R' ? 1 : -1;
+            jelly.skewX = dirSign * 0.20 * Math.cos(u * Math.PI);
+          }
+
+          const inWall = isSolid(Math.round(jelly.x), Math.round(jelly.y));
+          const targetAlpha = inWall ? 0.30 : (a.phased ? 0.62 : 0.94);
+          jelly.alpha += (targetAlpha - jelly.alpha) * Math.min(1, dt * 26);
+
+          a.ghostAcc += dt * speedMul;
+          if (a.ghostAcc >= 0.028) {
+            a.ghostAcc = 0;
+            fx.ghosts.push({
+              x: jelly.x,
+              y: jelly.y,
+              sx: jelly.scaleX,
+              sy: jelly.scaleY,
+              rgb: a.ink.rgb,
+              alpha: inWall ? 0.24 : 0.34,
+              t: 0,
+              maxT: 0.22,
+            });
+          }
+        } else if (a.t < t3End) {
+          const u = (a.t - t2End) / a.fallDur;
+          jelly.x = a.midX;
+          jelly.y = a.midY + (a.toY - a.midY) * (u * u);
+          const stretch = 1 + 0.44 * Math.min(1, u * 1.35);
+          jelly.scaleY = stretch;
+          jelly.scaleX = 1 / Math.sqrt(stretch);
+          jelly.skewX = 0;
+          jelly.alpha += (0.96 - jelly.alpha) * Math.min(1, dt * 20);
+
+          a.ghostAcc += dt * speedMul;
+          if (a.ghostAcc >= 0.032) {
+            a.ghostAcc = 0;
+            fx.ghosts.push({
+              x: jelly.x,
+              y: jelly.y,
+              sx: jelly.scaleX,
+              sy: jelly.scaleY,
+              rgb: a.ink.rgb,
+              alpha: 0.28,
+              t: 0,
+              maxT: 0.18,
+            });
+          }
+        } else {
+          const finished = activeAnim;
+          activeAnim = null;
+          finishMoveAnim(finished);
+          if (inputQueue.length > 0 && !state.won) {
+            beginMove(inputQueue.shift());
+          }
+        }
+      } else if (activeAnim.kind === 'death') {
+        const a = activeAnim;
+        a.t += dt;
+        const t1End = a.prepDur;
+        const t2End = t1End + a.travelDur;
+        const t3End = t2End + a.splatDur;
+        const t4End = t3End + a.fadeInDur;
+        const t5End = t4End + a.holdDur;
+        const t6End = t5End + a.fadeOutDur;
+
+        if (a.t < t1End) {
+          const u = a.t / a.prepDur;
+          jelly.x = a.fromX;
+          jelly.y = a.fromY;
+          jelly.scaleY = 1 - 0.22 * u;
+          jelly.scaleX = 1 / Math.sqrt(jelly.scaleY);
+          jelly.skewX = -a.dx * 0.14 * u;
+        } else if (a.t < t2End) {
+          const u = (a.t - t1End) / a.travelDur;
+          const eu = easeInOutQuad(u);
+          const arcH = a.dir === 'U' ? 0 : Math.min(0.65, 0.22 + a.s * 0.05);
+          jelly.x = a.fromX + (a.impX - a.fromX) * eu;
+          jelly.y = a.fromY + (a.impY - a.fromY) * eu + Math.sin(u * Math.PI) * arcH;
+          if (a.dir === 'U') {
+            jelly.scaleY = 1.32;
+            jelly.scaleX = 0.78;
+          } else {
+            jelly.scaleX = 1.30;
+            jelly.scaleY = 0.78;
+            jelly.skewX = a.dx * 0.18;
+          }
+          const inWall = isSolid(Math.round(jelly.x), Math.round(jelly.y));
+          jelly.alpha += ((inWall ? 0.32 : 0.92) - jelly.alpha) * Math.min(1, dt * 26);
+
+          a.ghostAcc += dt;
+          if (a.ghostAcc >= 0.028) {
+            a.ghostAcc = 0;
+            fx.ghosts.push({
+              x: jelly.x,
+              y: jelly.y,
+              sx: jelly.scaleX,
+              sy: jelly.scaleY,
+              rgb: a.ink.rgb,
+              alpha: 0.26,
+              t: 0,
+              maxT: 0.20,
+            });
+          }
+        } else if (a.t < t3End) {
+          if (!a.splatted) {
+            a.splatted = true;
+            jelly.dead = true;
+            jelly.splatDirX = a.dx;
+            jelly.splatDirY = a.dy;
+            jelly.x = a.impX;
+            jelly.y = a.impY;
+            jelly.alpha = 0.95;
+            fx.shakeT = 0.19;
+            fx.shakeMag = 0.18;
+            spawnDroplets(a.impX, a.impY, 14, a.ink.rgb, 3.8, a.dx, a.dy);
+            fx.rings.push({ x: a.impX, y: a.impY, color: '#f87171', t: 0, maxT: 0.26, maxR: 1.1 });
+            sfxDeathSplat();
+          }
+          const u = (a.t - t2End) / a.splatDur;
+          if (a.dir === 'U') {
+            jelly.scaleX = 1.52 + u * 0.18;
+            jelly.scaleY = 0.42 - u * 0.08;
+          } else {
+            jelly.scaleX = 0.44 - u * 0.08;
+            jelly.scaleY = 1.48 + u * 0.16;
+          }
+          jelly.alpha = Math.max(0.15, 0.95 * (1 - u * 0.72));
+        } else if (a.t < t4End) {
+          const u = (a.t - t3End) / a.fadeInDur;
+          fx.blackoutAlpha = easeOutCubic(u);
+        } else if (a.t < t5End) {
+          fx.blackoutAlpha = 1;
+          if (!a.respawned) {
+            a.respawned = true;
+            jelly.dead = false;
+            jelly.x = a.fromX;
+            jelly.y = a.fromY;
+            jelly.scaleX = 0.45;
+            jelly.scaleY = 0.45;
+            jelly.velScaleY = 7.2;
+            jelly.skewX = 0;
+            jelly.alpha = 1;
+            fx.droplets.length = 0;
+          }
+        } else if (a.t < t6End) {
+          const u = (a.t - t5End) / a.fadeOutDur;
+          fx.blackoutAlpha = 1 - easeOutCubic(u);
+          if (u < 0.2 && !a.respawnSfxPlayed) {
+            a.respawnSfxPlayed = true;
+            sfxRespawn();
+          }
+          const k = 240, damp = 14;
+          const acc = -k * (jelly.scaleY - 1) - damp * jelly.velScaleY;
+          jelly.velScaleY += acc * dt;
+          jelly.scaleY = Math.max(0.55, Math.min(1.45, jelly.scaleY + jelly.velScaleY * dt));
+          jelly.scaleX = 1 / Math.sqrt(jelly.scaleY);
+        } else {
+          fx.blackoutAlpha = 0;
+          jelly.dead = false;
+          jelly.x = a.fromX;
+          jelly.y = a.fromY;
+          jelly.alpha = 1;
+          activeAnim = null;
+        }
+      }
+
+      const moveDx = jelly.x - prevJx;
+      const moveDy = jelly.y - prevJy;
+      jelly.coreLagX = (jelly.coreLagX - moveDx * 0.42) * Math.exp(-16 * dt);
+      jelly.coreLagY = (jelly.coreLagY - moveDy * 0.42) * Math.exp(-16 * dt);
+      jelly.coreLagX = Math.max(-0.18, Math.min(0.18, jelly.coreLagX));
+      jelly.coreLagY = Math.max(-0.18, Math.min(0.18, jelly.coreLagY));
+    } else {
+      jelly.x = state.x;
+      jelly.y = state.y;
+      jelly.alpha += (1 - jelly.alpha) * Math.min(1, dt * 14);
+      jelly.skewX *= Math.exp(-14 * dt);
+      jelly.coreLagX *= Math.exp(-14 * dt);
+      jelly.coreLagY *= Math.exp(-14 * dt);
+
+      // Start idle timer only once opening camera pan finishes
+      if (!state.won && state.introT >= INTRO_TOTAL) {
+        jelly.idleTime += dt;
+      } else {
+        jelly.idleTime = 0;
+      }
+      const isSleeping = jelly.idleTime >= 3.0;
+      const targetSleep = isSleeping ? 1 : 0;
+      jelly.sleepBlend += (targetSleep - jelly.sleepBlend) * Math.min(1, dt * 4.5);
+
+      const restScaleY = 1 - jelly.sleepBlend * 0.14 + Math.sin(tSec * (isSleeping ? 2.1 : 3.2)) * (isSleeping ? 0.048 : 0.025);
+      const k = 210;
+      const damp = 11.5;
+      const acc = -k * (jelly.scaleY - restScaleY) - damp * jelly.velScaleY;
+      jelly.velScaleY += acc * dt;
+      jelly.scaleY = Math.max(0.56, Math.min(1.48, jelly.scaleY + jelly.velScaleY * dt));
+      jelly.scaleX = 1 / Math.sqrt(jelly.scaleY);
+
+      if (!isSleeping) {
+        jelly.blinkTimer -= dt;
+        if (jelly.blinkTimer <= 0) {
+          jelly.blinkDur = 0.13;
+          jelly.blinkTimer = 2.4 + Math.random() * 2.6;
+        }
+        if (jelly.blinkDur > 0) jelly.blinkDur = Math.max(0, jelly.blinkDur - dt);
+      }
+
+      if (isSleeping) {
+        jelly.zzzCooldown -= dt;
+        if (jelly.zzzCooldown <= 0) {
+          jelly.zzzCooldown = 0.78;
+          const idx = fx.zzzs.length % 3;
+          fx.zzzs.push({
+            baseX: jelly.x + state.facing * 0.22 + 0.12,
+            x: jelly.x + state.facing * 0.22 + 0.12,
+            y: jelly.y + 0.44,
+            phase: Math.random() * Math.PI * 2,
+            glyph: idx === 0 ? 'z' : 'Z',
+            sizeMul: 0.78 + idx * 0.16,
+            t: 0,
+            maxT: 2.0,
+          });
+        }
+      }
+    }
+
+    for (let i = fx.beams.length - 1; i >= 0; i--) {
+      fx.beams[i].t += dt;
+      if (fx.beams[i].t >= fx.beams[i].maxT) fx.beams.splice(i, 1);
+    }
+    for (let i = fx.rulers.length - 1; i >= 0; i--) {
+      fx.rulers[i].t += dt;
+      if (fx.rulers[i].t >= fx.rulers[i].maxT) fx.rulers.splice(i, 1);
+    }
+    for (let i = fx.rings.length - 1; i >= 0; i--) {
+      fx.rings[i].t += dt;
+      if (fx.rings[i].t >= fx.rings[i].maxT) fx.rings.splice(i, 1);
+    }
+    for (let i = fx.ghosts.length - 1; i >= 0; i--) {
+      fx.ghosts[i].t += dt;
+      if (fx.ghosts[i].t >= fx.ghosts[i].maxT) fx.ghosts.splice(i, 1);
+    }
+    for (let i = fx.droplets.length - 1; i >= 0; i--) {
+      const d = fx.droplets[i];
+      d.t += dt;
+      d.vy -= 12.5 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      if (d.t >= d.maxT) fx.droplets.splice(i, 1);
+    }
+    for (let i = fx.zzzs.length - 1; i >= 0; i--) {
+      const z = fx.zzzs[i];
+      z.t += dt;
+      z.y += 0.56 * dt;
+      z.x = z.baseX + Math.sin(z.t * 3.1 + z.phase) * 0.22 + z.t * 0.14;
+      if (z.t >= z.maxT) fx.zzzs.splice(i, 1);
+    }
+
+    // Camera interpolation: exact pure vertical tracking during intro pan, smooth glide during gameplay & RMB hold
+    const target = computeCameraTarget();
+    if (!cam.initialized) {
+      cam.x = target.x;
+      cam.y = target.y;
+      cam.ts = target.ts;
+      cam.initialized = true;
+    } else if (state.introT < INTRO_TOTAL && !state.rmbHeld && !state.keyOverviewHeld) {
+      cam.x = target.x;
+      cam.y = target.y;
+      cam.ts = target.ts;
+    } else {
+      const cLerp = 1 - Math.exp(-6.4 * dt);
+      cam.x += (target.x - cam.x) * cLerp;
+      cam.y += (target.y - cam.y) * cLerp;
+      cam.ts += (target.ts - cam.ts) * cLerp;
+    }
+  }
+
+  // =========================================================================
+  // 11. LIQUID TRANSLUCENT JELLY CUBE RENDERER
+  // =========================================================================
+  function traceWobblyJellyPath(cx, bottomY, w, h, skewX, tSec, wobbleAmp) {
+    const topY = bottomY - h;
+    const halfW = w * 0.5;
+    const topShift = skewX * h;
+    const r = Math.min(w, h) * 0.20;
+
+    const w1 = Math.sin(tSec * 4.4) * wobbleAmp;
+    const w2 = Math.cos(tSec * 3.9 + 1.1) * wobbleAmp;
+    const w3 = Math.sin(tSec * 4.8 + 2.3) * wobbleAmp;
+    const w4 = Math.cos(tSec * 4.1 + 3.7) * wobbleAmp;
+
+    const tlX = cx - halfW + topShift + w1 * 0.5;
+    const tlY = topY + w2 * 0.55;
+    const trX = cx + halfW + topShift + w3 * 0.5;
+    const trY = topY - w1 * 0.55;
+    const brX = cx + halfW + w4 * 0.35;
+    const brY = bottomY;
+    const blX = cx - halfW - w2 * 0.35;
+    const blY = bottomY;
+
+    const topMidX = (tlX + trX) * 0.5;
+    const topMidY = (tlY + trY) * 0.5 - wobbleAmp * 0.85 + Math.sin(tSec * 5.2) * wobbleAmp * 0.55;
+    const rightMidX = (trX + brX) * 0.5 + wobbleAmp * 0.9 + Math.cos(tSec * 4.7 + 0.8) * wobbleAmp * 0.55;
+    const rightMidY = (trY + brY) * 0.5;
+    const leftMidX = (tlX + blX) * 0.5 - wobbleAmp * 0.9 + Math.sin(tSec * 4.5 + 2.0) * wobbleAmp * 0.55;
+    const leftMidY = (tlY + blY) * 0.5;
+
+    ctx.beginPath();
+    ctx.moveTo(blX + r, blY);
+    ctx.quadraticCurveTo(cx, blY + wobbleAmp * 0.25, brX - r, brY);
+    ctx.quadraticCurveTo(brX, brY, brX, brY - r);
+    ctx.quadraticCurveTo(rightMidX, rightMidY, trX, trY + r);
+    ctx.quadraticCurveTo(trX, trY, trX - r, trY);
+    ctx.quadraticCurveTo(topMidX, topMidY, tlX + r, tlY);
+    ctx.quadraticCurveTo(tlX, tlY, tlX, tlY + r);
+    ctx.quadraticCurveTo(leftMidX, leftMidY, blX, blY - r);
+    ctx.quadraticCurveTo(blX, blY, blX + r, blY);
+    ctx.closePath();
+  }
+
+  function drawJellyCube(px, py, ts, tSec) {
+    const ink = strideInk(jelly.displayS);
+    const baseW = ts * 0.72 * jelly.scaleX;
+    const baseH = ts * 0.72 * jelly.scaleY;
+    let drawPx = px;
+    let bottomY = py + ts * 0.44;
+    if (jelly.dead) {
+      if (jelly.splatDirY > 0) bottomY = py - ts * 0.04 + baseH * 0.5;
+      if (jelly.splatDirX !== 0) drawPx = px + jelly.splatDirX * ts * 0.14;
+    }
+    const wobbleAmp = ts * (activeAnim ? 0.055 : (jelly.sleepBlend > 0.5 ? 0.038 : 0.028));
+
+    ctx.save();
+    ctx.globalAlpha = jelly.alpha;
+
+    const aura = ctx.createRadialGradient(drawPx, bottomY - baseH * 0.5, ts * 0.08, drawPx, bottomY - baseH * 0.5, ts * 1.05);
+    aura.addColorStop(0, `rgba(${ink.rgb}, ${0.30 * jelly.alpha})`);
+    aura.addColorStop(1, `rgba(${ink.rgb}, 0)`);
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(drawPx, bottomY - baseH * 0.5, ts * 1.05, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (!jelly.dead) {
+      const count = jelly.displayS;
+      const centerY = bottomY - baseH * 0.52;
+      const moteSz = Math.max(2.0, ts * 0.105);
+      const orbitSpeed = jelly.sleepBlend > 0.5 ? 0.75 : 1.9;
+      if (count >= 8) {
+        const innerN = 8;
+        const outerN = count - 8;
+        const rIn = ts * 0.50;
+        const rOut = ts * 0.64;
+        ctx.fillStyle = `rgba(${ink.rgb}, 0.85)`;
+        for (let i = 0; i < innerN; i++) {
+          const ang = tSec * orbitSpeed + (i * Math.PI * 2) / innerN;
+          ctx.beginPath();
+          ctx.arc(drawPx + Math.cos(ang) * rIn, centerY + Math.sin(ang) * rIn, moteSz * 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        if (outerN > 0) {
+          ctx.fillStyle = 'rgba(248, 230, 140, 0.9)';
+          for (let i = 0; i < outerN; i++) {
+            const ang = -tSec * (orbitSpeed * 0.72) + (i * Math.PI * 2) / outerN;
+            ctx.beginPath();
+            ctx.arc(drawPx + Math.cos(ang) * rOut, centerY + Math.sin(ang) * rOut, moteSz * 0.6, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      } else {
+        const rOrb = ts * 0.52;
+        ctx.fillStyle = `rgba(${ink.rgb}, 0.82)`;
+        for (let i = 0; i < count; i++) {
+          const ang = tSec * orbitSpeed + (i * Math.PI * 2) / count;
+          ctx.beginPath();
+          ctx.arc(drawPx + Math.cos(ang) * rOrb, centerY + Math.sin(ang) * rOrb, moteSz * 0.55, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    traceWobblyJellyPath(drawPx, bottomY, baseW, baseH, jelly.skewX, tSec, wobbleAmp);
+    const bodyGrad = ctx.createLinearGradient(drawPx - baseW * 0.5, bottomY - baseH, drawPx + baseW * 0.5, bottomY);
+    bodyGrad.addColorStop(0, `rgba(${ink.rgb}, 0.44)`);
+    bodyGrad.addColorStop(0.5, `rgba(${ink.rgb}, 0.24)`);
+    bodyGrad.addColorStop(1, `rgba(${ink.rgb}, 0.48)`);
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+
+    ctx.fillStyle = 'rgba(10, 14, 22, 0.28)';
+    ctx.fillRect(drawPx - baseW * 0.6, bottomY - baseH * 0.28, baseW * 1.2, baseH * 0.34);
+
+    const hlX = drawPx - baseW * 0.28 + jelly.skewX * baseH * 0.6;
+    const hlY = bottomY - baseH * 0.84;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(hlX, hlY, Math.max(1.5, baseW * 0.17), Math.max(1, baseH * 0.08), -0.32, 0, Math.PI * 2);
+    ctx.fill();
+
+    const b1Phase = (tSec * 0.55) % 1;
+    const b2Phase = (tSec * 0.42 + 0.5) % 1;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.beginPath();
+    ctx.arc(drawPx - baseW * 0.24 + Math.sin(tSec * 2.5) * ts * 0.03, bottomY - baseH * (0.15 + b1Phase * 0.68), Math.max(1, ts * 0.042), 0, Math.PI * 2);
+    ctx.arc(drawPx + baseW * 0.26 + Math.cos(tSec * 2.1) * ts * 0.03, bottomY - baseH * (0.12 + b2Phase * 0.72), Math.max(0.9, ts * 0.032), 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+
+    traceWobblyJellyPath(drawPx, bottomY, baseW, baseH, jelly.skewX, tSec, wobbleAmp);
+    ctx.strokeStyle = jelly.dead ? '#f87171' : ink.hex;
+    ctx.lineWidth = Math.max(1.5, ts * 0.068);
+    ctx.stroke();
+
+    const coreX = drawPx + jelly.coreLagX * ts + jelly.skewX * baseH * 0.42;
+    const coreCenterY = bottomY - baseH * 0.50 + jelly.coreLagY * ts;
+
+    const eyeShift = state.facing * baseW * 0.08;
+    const eyeSep = baseW * 0.17;
+    const eyeY = bottomY - baseH * 0.72 + jelly.coreLagY * ts * 0.8;
+    const eyeSz = Math.max(1.8, ts * 0.082);
+
+    ctx.fillStyle = '#090d14';
+    ctx.strokeStyle = '#090d14';
+    ctx.lineWidth = Math.max(1.3, ts * 0.055);
+    ctx.lineCap = 'round';
+
+    if (jelly.dead) {
+      const rX = eyeSz * 0.75;
+      for (const side of [-1, 1]) {
+        const ex = coreX + eyeShift + side * eyeSep;
+        ctx.beginPath();
+        ctx.moveTo(ex - rX, eyeY - rX); ctx.lineTo(ex + rX, eyeY + rX);
+        ctx.moveTo(ex + rX, eyeY - rX); ctx.lineTo(ex - rX, eyeY + rX);
+        ctx.stroke();
+      }
+    } else if (jelly.sleepBlend > 0.45 || jelly.blinkDur > 0) {
+      const rC = eyeSz * 0.85;
+      for (const side of [-1, 1]) {
+        const ex = coreX + eyeShift + side * eyeSep;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY - rC * 0.25, rC, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+      }
+    } else {
+      for (const side of [-1, 1]) {
+        const ex = coreX + eyeShift + side * eyeSep;
+        const eh = activeAnim ? eyeSz * 1.18 : eyeSz;
+        ctx.fillStyle = '#080c12';
+        ctx.fillRect(ex - eyeSz * 0.5, eyeY - eh * 0.5, eyeSz, eh);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(ex - eyeSz * 0.35, eyeY - eh * 0.42, Math.max(1, eyeSz * 0.38), Math.max(1, eyeSz * 0.38));
+      }
+    }
+
+    if (!jelly.dead) {
+      const fontSize = Math.max(10, Math.round(ts * 0.39));
+      ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const numY = coreCenterY + baseH * 0.16;
+      ctx.lineWidth = Math.max(2.2, ts * 0.10);
+      ctx.strokeStyle = 'rgba(8, 11, 17, 0.78)';
+      ctx.strokeText(String(jelly.displayS), coreX, numY);
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(String(jelly.displayS), coreX, numY);
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // 12. MAIN RENDER LOOP
+  // =========================================================================
+  let lastNow = performance.now();
+
+  function tick(now) {
+    const dt = Math.min(0.05, (now - lastNow) / 1000);
+    lastNow = now;
+    const tSec = now * 0.001;
+
+    updateSimulation(dt, tSec);
+    render(tSec);
+    requestAnimationFrame(tick);
+  }
+
+  function render(tSec) {
+    ctx.fillStyle = '#080a0e';
+    ctx.fillRect(0, 0, canvasW, canvasH);
+
+    let sOffX = 0;
+    let sOffY = 0;
+    if (fx.shakeT > 0) {
+      const mag = fx.shakeMag * cam.ts * (fx.shakeT / 0.19);
+      sOffX = (Math.random() - 0.5) * 2 * mag;
+      sOffY = (Math.random() - 0.5) * 2 * mag;
+    }
+
+    ctx.save();
+    ctx.translate(sOffX, sOffY);
+
+    const ts = cam.ts;
+    const topLeft = worldToScreen(-0.5, H - 0.5);
+    const drawW = W * ts;
+    const drawH = H * ts;
+
+    // 1. Pre-baked Leap Year–style Monochromatic Pixel-Art World
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(worldCanvas, topLeft.sx, topLeft.sy, drawW, drawH);
+    ctx.restore();
+
+    // 2. Subtle visited chamber footprint warmth
+    ctx.save();
+    for (const key of state.visited) {
+      const sep = key.indexOf(',');
+      const vx = Number(key.slice(0, sep));
+      const vy = Number(key.slice(sep + 1));
+      const vp = worldToScreen(vx, vy);
+      ctx.fillStyle = 'rgba(232, 224, 200, 0.06)';
+      ctx.fillRect(vp.sx - ts * 0.45, vp.sy - ts * 0.45, ts * 0.9, ts * 0.9);
+    }
+    ctx.restore();
+
+    // 3. Drifting ambient monochrome dust motes
+    for (const m of MOTES) {
+      const mx = m.x + Math.sin(tSec * m.speed + m.phase) * 0.25;
+      const my = m.y + Math.cos(tSec * m.speed * 0.7 + m.phase) * 0.22;
+      const mp = worldToScreen(mx, my);
+      if (mp.sx < -4 || mp.sx > canvasW + 4 || mp.sy < -4 || mp.sy > canvasH + 4) continue;
+      ctx.fillStyle = ZONES[m.zone].mote;
+      const sz = Math.max(1.2, ts * 0.065);
+      ctx.fillRect(Math.round(mp.sx), Math.round(mp.sy), sz, sz);
+    }
+
+    // 4. Sealed Sanctum Relic Star ★ at (17, 25)
+    {
+      const gp = worldToScreen(GOAL.x, GOAL.y);
+      const pulse = 1 + 0.09 * Math.sin(tSec * 2.8);
+      const grad = ctx.createRadialGradient(gp.sx, gp.sy, ts * 0.06, gp.sx, gp.sy, ts * 1.15 * pulse);
+      grad.addColorStop(0, 'rgba(248, 230, 140, 0.48)');
+      grad.addColorStop(0.55, 'rgba(201, 179, 120, 0.14)');
+      grad.addColorStop(1, 'rgba(201, 179, 120, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(gp.sx, gp.sy, ts * 1.15 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      drawStar(gp.sx, gp.sy, 5, ts * 0.36 * pulse, ts * 0.15 * pulse, tSec * 0.35);
+      ctx.fillStyle = '#fef08a';
+      ctx.fill();
+      ctx.strokeStyle = '#ca8a04';
+      ctx.lineWidth = Math.max(1, ts * 0.04);
+      ctx.stroke();
+    }
+
+    // 5. Phase-Teleport Beam Afterimages
+    for (const b of fx.beams) {
+      const a = 1 - b.t / b.maxT;
+      const p1 = worldToScreen(b.x1, b.y1);
+      const p2 = worldToScreen(b.x2, b.y2);
+      ctx.save();
+      ctx.globalAlpha = a * 0.52;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = Math.max(1.8, ts * 0.11 * a);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(p1.sx, p1.sy);
+      ctx.lineTo(p2.sx, p2.sy);
+      ctx.stroke();
+
+      if (b.phased) {
+        const steps = Math.max(Math.abs(b.x2 - b.x1), Math.abs(b.y2 - b.y1));
+        const dx = Math.sign(b.x2 - b.x1);
+        const dy = Math.sign(b.y2 - b.y1);
+        ctx.fillStyle = b.color;
+        ctx.globalAlpha = a * 0.22;
+        for (let i = 1; i < steps; i++) {
+          const cx = b.x1 + dx * i;
+          const cy = b.y1 + dy * i;
+          if (isSolid(cx, cy)) {
+            const cp = worldToScreen(cx, cy);
+            ctx.fillRect(cp.sx - ts * 0.42, cp.sy - ts * 0.42, ts * 0.84, ts * 0.84);
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // 6. Translucent Jelly Phase Trail Ghosts
+    for (const gh of fx.ghosts) {
+      const a = (1 - gh.t / gh.maxT) * gh.alpha;
+      const gp = worldToScreen(gh.x, gh.y);
+      const gw = ts * 0.68 * gh.sx;
+      const ghH = ts * 0.68 * gh.sy;
+      ctx.save();
+      ctx.globalAlpha = a;
+      traceWobblyJellyPath(gp.sx, gp.sy + ts * 0.42, gw, ghH, 0, tSec, ts * 0.02);
+      ctx.fillStyle = `rgba(${gh.rgb}, 0.5)`;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 7. Ephemeral Fall-Rewrite Ruler Flash
+    for (const r of fx.rulers) {
+      const a = Math.max(0, 1 - r.t / r.maxT);
+      const pTop = worldToScreen(r.x, r.yTop);
+      const pBot = worldToScreen(r.x, r.yBot);
+      ctx.save();
+      ctx.globalAlpha = a * 0.88;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = Math.max(1.5, ts * 0.075);
+      ctx.setLineDash([ts * 0.16, ts * 0.12]);
+      ctx.beginPath();
+      ctx.moveTo(pTop.sx, pTop.sy);
+      ctx.lineTo(pBot.sx, pBot.sy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const tickW = ts * 0.24;
+      ctx.beginPath();
+      for (let yy = r.yBot; yy <= r.yTop; yy++) {
+        const pt = worldToScreen(r.x, yy);
+        const wide = ((r.yTop - yy) % 4 === 0) ? 1.45 : 1.0;
+        ctx.moveTo(pt.sx - tickW * wide, pt.sy);
+        ctx.lineTo(pt.sx + tickW * wide, pt.sy);
+      }
+      ctx.stroke();
+
+      const midP = worldToScreen(r.x + 0.65, (r.yTop + r.yBot) * 0.5);
+      ctx.fillStyle = r.color;
+      ctx.font = `700 ${Math.max(11, Math.round(ts * 0.42))}px ui-monospace, Menlo, Consolas, monospace`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(r.fall), midP.sx, midP.sy);
+      ctx.restore();
+    }
+
+    // 8. Landing / Impact Rings
+    for (const ring of fx.rings) {
+      const prog = ring.t / ring.maxT;
+      const a = 1 - prog;
+      const pr = worldToScreen(ring.x, ring.y);
+      ctx.save();
+      ctx.globalAlpha = a * 0.65;
+      ctx.strokeStyle = ring.color;
+      ctx.lineWidth = Math.max(1.5, ts * 0.07 * a);
+      ctx.beginPath();
+      ctx.arc(pr.sx, pr.sy, ts * (0.28 + prog * ring.maxR), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 9. Splatter & Landing Jelly Droplets
+    for (const d of fx.droplets) {
+      const a = 1 - d.t / d.maxT;
+      const dp = worldToScreen(d.x, d.y);
+      ctx.save();
+      ctx.globalAlpha = a * 0.82;
+      ctx.fillStyle = `rgba(${d.rgb}, 0.72)`;
+      ctx.strokeStyle = `rgba(${d.rgb}, 1)`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(dp.sx, dp.sy, Math.max(1.5, d.r * ts), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 10. Orthogonal Golden Victory Path Replay
+    if (state.won && state.winPoints.length > 1) {
+      const totalSegs = state.winPoints.length - 1;
+      const speed = 22;
+      const drawn = Math.min(totalSegs, state.winTime * speed);
+      const fullSegs = Math.floor(drawn);
+      const frac = drawn - fullSegs;
+
+      ctx.save();
+      ctx.strokeStyle = '#f8e68c';
+      ctx.shadowColor = 'rgba(248, 230, 140, 0.72)';
+      ctx.shadowBlur = 10;
+      ctx.lineWidth = Math.max(2, ts * 0.11);
+      ctx.lineCap = 'square';
+      ctx.lineJoin = 'miter';
+      ctx.beginPath();
+      const p0 = worldToScreen(state.winPoints[0].x, state.winPoints[0].y);
+      ctx.moveTo(p0.sx, p0.sy);
+      for (let i = 1; i <= fullSegs; i++) {
+        const pi = worldToScreen(state.winPoints[i].x, state.winPoints[i].y);
+        ctx.lineTo(pi.sx, pi.sy);
+      }
+      if (fullSegs < totalSegs) {
+        const aPt = state.winPoints[fullSegs];
+        const bPt = state.winPoints[fullSegs + 1];
+        const ix = aPt.x + (bPt.x - aPt.x) * frac;
+        const iy = aPt.y + (bPt.y - aPt.y) * frac;
+        const pi = worldToScreen(ix, iy);
+        ctx.lineTo(pi.sx, pi.sy);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 11. Liquid Translucent Jelly Cube Protagonist
+    {
+      const pp = worldToScreen(jelly.x, jelly.y);
+      drawJellyCube(pp.sx, pp.sy, ts, tSec);
+    }
+
+    // 12. Floating Sleep ZZZ Particles
+    for (const z of fx.zzzs) {
+      const prog = z.t / z.maxT;
+      const alpha = prog < 0.18 ? (prog / 0.18) : (1 - (prog - 0.18) / 0.82);
+      const zp = worldToScreen(z.x, z.y);
+      const fSize = Math.max(10, Math.round(ts * 0.34 * z.sizeMul * (0.8 + prog * 0.35)));
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, alpha * 0.88);
+      ctx.font = `700 ${fSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = Math.max(2, ts * 0.08);
+      ctx.strokeStyle = 'rgba(8, 10, 14, 0.82)';
+      ctx.strokeText(z.glyph, zp.sx, zp.sy);
+      ctx.fillStyle = strideInk(jelly.displayS).hex;
+      ctx.fillText(z.glyph, zp.sx, zp.sy);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // 13. Hand-Drawn Pixel-Art Game Title "STRIDE" in Top-Left Corner (ZERO fonts, ZERO HUD buttons!)
+    {
+      const titleScale = canvasW >= 1200 ? 3 : 2;
+      const tw = titleWordmarkCanvas.width * titleScale;
+      const th = titleWordmarkCanvas.height * titleScale;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(titleWordmarkCanvas, 18, 16, tw, th);
+      ctx.restore();
+    }
+
+    // 14. Brief Blackout Curtain for Illegal Move Wall-Impact Death & Respawn
+    if (fx.blackoutAlpha > 0.005) {
+      ctx.save();
+      ctx.fillStyle = `rgba(6, 8, 12, ${Math.min(1, fx.blackoutAlpha)})`;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      ctx.restore();
+    }
+  }
+
+  function drawStar(cx, cy, spikes, outerR, innerR, rot) {
+    ctx.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const r = (i % 2 === 0) ? outerR : innerR;
+      const a = rot + (i * Math.PI) / spikes - Math.PI / 2;
+      const x = cx + Math.cos(a) * r;
+      const y = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  }
+
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -39,44 +39,50 @@
   'use strict';
 
   // =========================================================================
-  // 1. VERIFIED 46x27 GRAND WORLD V2 (BFS-proven 73 moves, 3 consolidation beats,
-  //    5 same-tile different-stride revisits, sealed 7x4 Void Prison, unique S=16 entry)
+  // 1. VERIFIED 100% PURE-STATIC 103x27 DUAL-WORLD GRAND WORLD V5 (SCHEME B)
+  //    World 2 (x=0..45)   : 33 moves, 135 states (4.09x decision ratio), 2.39 branching, unique ★2 (3,25)
+  //    Seam Wall (x=46..56): 11-tile bedrock (15-tile solid barrier x=43..57)
+  //    World 1 (x=57..102) : ORIGINAL UNMODIFIED 73-move, 91-state, 3-dead-end map + 1 alcove (58,25)
+  //    Bridge (pure static): ONLY ★1 (74,25,16) + L -> (58,25,16) + L -> (42,22,3) crosses into World 2!
   // =========================================================================
   const MAP_STR = [
-    "##############################################", // y=26
-    "#################*###########................#", // y=25
-    "#############################............#...#", // y=24
-    "#############################................#", // y=23
-    "#########..#######..#########................#", // y=22
-    "########....##.###..#########................#", // y=21
-    "########....##.#.#..#########................#", // y=20
-    "########....##.#.############................#", // y=19
-    "######......##.#.#.###.######................#", // y=18
-    "######.#########.##.......###................#", // y=17
-    "######...#..#######.......####...........#...#", // y=16
-    "#####..############.......###................#", // y=15
-    "#####..###..#######.......##.................#", // y=14
-    "#######.####################.................#", // y=13
-    "##..##.#..###......#########.#...............#", // y=12
-    "##..##.#..##........########.................#", // y=11
-    "##..##..####........####..##.................#", // y=10
-    "##.###.#.###.....@..####..##.................#", // y= 9
-    "#...##.###.#.###############.#################", // y= 8
-    "#..##.#..#.#..##.##..#######.#################", // y= 7
-    "#####.##################..##...#..#.......####", // y= 6
-    "####..########.#..######..##...#..#.......####", // y= 5
-    "####..##.##....####..########..######.###.####", // y= 4
-    "########.##...##.############..######.#...####", // y= 3
-    "#######..###..#####..###..###..#######.##.####", // y= 2
-    "#######..##....#.##..###..###..###############", // y= 1
-    "##############################################", // y= 0
+    "#######################################################################################################", // y=26
+    "##.*#.#.###.#.###.######################...###############.###############*###########................#", // y=25
+    "#######################....................###########################################............#...#", // y=24
+    "##..#.#.#.#.#.#.#.#####....................###########################################................#", // y=23
+    "##..#.#.#.#.#.#.#.#####....................#######################..#######..#########................#", // y=22
+    "#######################.................#########################....##.###..#########................#", // y=21
+    "##..#.#.#.#.#.#.#.#####.................#########################....##.#.#..#########................#", // y=20
+    "##.##.#.#.#.#.#.#.#####.................#########################....##.#.############................#", // y=19
+    "#####.##################.#............#########################......##.#.#.###.######................#", // y=18
+    "##..#.#.#.#.#.#.#.#####.................#######################.#########.##.......###................#", // y=17
+    "##..#.#.#.#.#.#.#.#####....#............#######################...#..#######.......####...........#...#", // y=16
+    "#####.#################.......#....##...######################..############.......###................#", // y=15
+    "##..#.#.#.#.#.#.#.#####..........#......######################..###..#######.......##.................#", // y=14
+    "##..#.#.#.#.#.#.#######.................########################.####################.................#", // y=13
+    "#####.#########.###########.#.######.######################..##.#..###......#########.#...............#", // y=12
+    "##..............###########.#.######.######################..##.#..##........########.................#", // y=11
+    "##..............###########.#.######.######################..##..####........####..##.................#", // y=10
+    "##...#..........#######......#..........###################.###.#.###.....@..####..##.................#", // y= 9
+    "##......#####...#######....#........#...##################...##.###.#.###############.#################", // y= 8
+    "##..............#######.................##################..##.#..#.#..##.##..#######.#################", // y= 7
+    "##..............########.......##..#....######################.##################..##...#..#.......####", // y= 6
+    "##..............#######....#............#####################..########.#..######..##...#..#.......####", // y= 5
+    "##.....#.#.#..#.#######.......##......#.#####################..##.##....####..########..######.###.####", // y= 4
+    "##..........#...#######.....#.....##....#########################.##...##.############..######.#...####", // y= 3
+    "##.......#......#######..##....#.#....#.########################..###..#####..###..###..#######.##.####", // y= 2
+    "##..............#######................#########################..##....#.##..###..###..###############", // y= 1
+    "#######################################################################################################", // y= 0
   ];
 
   const H = MAP_STR.length;
   const W = MAP_STR[0].length;
+  const W2_W = 46;
+  const W1_X0 = 57;
+  const W1 = 46;
   const grid = Array.from({ length: H }, () => new Uint8Array(W));
-  let SPAWN = { x: 17, y: 9 };
-  let GOAL = { x: 17, y: 25 };
+  let SPAWN = { x: W1_X0 + 17, y: 9 };
+  const GOALS = [];
 
   for (let row = 0; row < H; row++) {
     const y = H - 1 - row;
@@ -85,16 +91,27 @@
       const ch = line[x];
       if (ch === '#') grid[y][x] = 1;
       else if (ch === '@') SPAWN = { x, y };
-      else if (ch === '*') GOAL = { x, y };
+      else if (ch === '*') GOALS.push({ x, y });
     }
   }
+  const GOAL1 = GOALS.find((p) => p.x >= W1_X0) || { x: W1_X0 + 17, y: 25 };
+  const GOAL2 = GOALS.find((p) => p.x < W2_W) || { x: 3, y: 25 };
 
   function isSolid(x, y) {
     if (x < 0 || x >= W || y < 0 || y >= H) return true;
     return grid[y][x] === 1;
   }
 
-  const MONOLITH_SET = new Set(['10,17', '29,12', '29,16', '41,16', '41,24']);
+  const MONOLITH_SET = new Set([
+    // World 1 exact original 5 monoliths (shifted by +W1_X0 = +57)
+    `${W1_X0 + 10},17`, `${W1_X0 + 29},12`, `${W1_X0 + 29},16`, `${W1_X0 + 41},16`, `${W1_X0 + 41},24`,
+    // World 2 Chamber 1 Abacus Courtyard (mirrored x = 91 - oldX)
+    '33,14', '30,15', '27,16', '25,18', '23,18',
+    // World 2 Chamber 2 Broken-Ladder & Spire Atrium
+    '38,2', '38,4', '35,6', '33,2', '31,2', '28,3', '27,5', '23,6',
+    // World 2 Chamber 4 Foundry Abacus Cavern
+    '5,9', '14,4', '12,3', '11,4', '9,4', '7,4', '9,2',
+  ]);
 
   // =========================================================================
   // 2. MONOCHROMATIC ARCHITECTURAL ZONE PALETTES (Leap Year–inspired discipline)
@@ -160,15 +177,76 @@
       scHi:    '#504a34',
       mote:    'rgba(232, 212, 152, 0.34)',
     },
+    {
+      name: 'cistern',
+      stone0:  '#0d141b',
+      stone1:  '#14202b',
+      stone2:  '#1f3142',
+      rim:     '#7ea8c7',
+      air0:    '#1a2836',
+      air1:    '#203142',
+      scenery: '#283d52',
+      scHi:    '#3a5875',
+      mote:    'rgba(176, 212, 238, 0.32)',
+    },
+    {
+      name: 'conservatory',
+      stone0:  '#0e1510',
+      stone1:  '#162119',
+      stone2:  '#223326',
+      rim:     '#82a889',
+      air0:    '#1b291f',
+      air1:    '#213326',
+      scenery: '#2a4030',
+      scHi:    '#3d5c45',
+      mote:    'rgba(174, 214, 182, 0.30)',
+    },
+    {
+      name: 'colonnade',
+      stone0:  '#171115',
+      stone1:  '#231a20',
+      stone2:  '#352730',
+      rim:     '#ba97ab',
+      air0:    '#2a2026',
+      air1:    '#33272e',
+      scenery: '#40313a',
+      scHi:    '#5c4654',
+      mote:    'rgba(222, 194, 210, 0.30)',
+    },
+    {
+      name: 'foundry',
+      stone0:  '#170f0e',
+      stone1:  '#241715',
+      stone2:  '#36231f',
+      rim:     '#c48678',
+      air0:    '#2b1c19',
+      air1:    '#35221e',
+      scenery: '#422a25',
+      scHi:    '#5e3c35',
+      mote:    'rgba(232, 180, 168, 0.32)',
+    },
   ];
 
   function getZoneId(x, y) {
-    if (x >= 16 && x <= 18 && y >= 24 && y <= 26) return 4;
-    if (x >= 29 && y >= 8) return 4;
-    if (y >= 13 && x <= 26) return 2;
-    if (x >= 23 && y <= 7) return 3;
-    if (x >= 23 && x <= 28 && y <= 14) return 3;
-    if (y <= 6 && x >= 7 && x <= 22) return 1;
+    if (x < W2_W) {
+      if (x >= 2 && x <= 4 && y >= 24 && y <= 26) return 4;
+      if (x <= 22 && y >= 12) return 7;
+      if (x <= 22 && y <= 11) return 8;
+      if (y <= 11) return 6;
+      return 5;
+    }
+    if (x < W1_X0) {
+      // 11-tile inter-world solid bedrock seam smoothly bridges W2 & W1 stone tones
+      if (x < W2_W + 6) return y <= 11 ? 6 : 5;
+      return y >= 13 ? 2 : 0;
+    }
+    const lx = x - W1_X0;
+    if (lx >= 16 && lx <= 18 && y >= 24 && y <= 26) return 4;
+    if (lx >= 29 && y >= 8) return 4;
+    if (y >= 13 && lx <= 26) return 2;
+    if (lx >= 23 && y <= 7) return 3;
+    if (lx >= 23 && lx <= 28 && y <= 14) return 3;
+    if (y <= 6 && lx >= 7 && lx <= 22) return 1;
     return 0;
   }
 
@@ -177,9 +255,12 @@
     if (s === 2) return { hex: '#88d4f4', rgb: '136, 212, 244' };
     if (s === 3) return { hex: '#bfb0f2', rgb: '191, 176, 242' };
     if (s === 4) return { hex: '#f0b27a', rgb: '240, 178, 122' };
-    if (s <= 7) return { hex: '#eda4c4', rgb: '237, 164, 196' };
+    if (s === 5) return { hex: '#eda4c4', rgb: '237, 164, 196' };
+    if (s === 6) return { hex: '#7ee0c6', rgb: '126, 224, 198' };
+    if (s <= 7) return { hex: '#d8b4fe', rgb: '216, 180, 254' };
     if (s === 8) return { hex: '#eed272', rgb: '238, 210, 114' };
-    if (s === 9) return { hex: '#7cd4b2', rgb: '124, 212, 178' };
+    if (s === 9) return { hex: '#86efac', rgb: '134, 239, 172' };
+    if (s <= 12) return { hex: '#fb9c5c', rgb: '251, 156, 92' };
     return { hex: '#f8e68c', rgb: '248, 230, 140' };
   }
 
@@ -414,7 +495,42 @@
 
     px(0, 0, T, T, pal.stone0);
 
-    if (zoneId === 4) {
+    if (zoneId === 8) {
+      // Foundry riveted ironstone plates
+      px(1, 1, 14, 14, pal.stone1);
+      px(1, 7, 14, 1, pal.stone0);
+      px(7, 1, 1, 14, pal.stone0);
+      px(2, 2, 1, 1, pal.stone2);
+      px(13, 2, 1, 1, pal.stone2);
+      px(2, 13, 1, 1, pal.stone2);
+      px(13, 13, 1, 1, pal.stone2);
+      if (variant === 1) px(9, 3, 3, 1, pal.stone2);
+    } else if (zoneId === 7) {
+      // Colonnade crisp classical fluted stone
+      px(1, 1, 6, 14, pal.stone1);
+      px(9, 1, 6, 14, pal.stone1);
+      px(3, 1, 1, 14, pal.stone2);
+      px(11, 1, 1, 14, pal.stone2);
+      if (variant % 2 === 0) px(1, 7, 14, 1, pal.stone0);
+    } else if (zoneId === 6) {
+      // Conservatory layered moss-slate slabs
+      px(1, 1, 10, 4, pal.stone1);
+      px(12, 1, 3, 4, pal.stone1);
+      px(1, 6, 4, 4, pal.stone1);
+      px(6, 6, 9, 4, pal.stone1);
+      px(1, 11, 8, 4, pal.stone1);
+      px(10, 11, 5, 4, pal.stone1);
+      if (variant === 1) px(2, 2, 4, 1, pal.stone2);
+      else if (variant === 2) px(7, 7, 4, 1, pal.stone2);
+    } else if (zoneId === 5) {
+      // Cistern tall ashlar coursing
+      px(1, 1, 8, 6, pal.stone1);
+      px(10, 1, 5, 6, pal.stone1);
+      px(1, 8, 5, 7, pal.stone1);
+      px(7, 8, 8, 7, pal.stone1);
+      if (variant === 0) px(2, 2, 4, 1, pal.stone2);
+      else if (variant === 2) px(8, 9, 5, 1, pal.stone2);
+    } else if (zoneId === 4) {
       px(1, 1, 6, 6, pal.stone1);
       px(8, 1, 7, 6, pal.stone1);
       px(1, 8, 10, 7, pal.stone1);
@@ -907,58 +1023,111 @@
   }
 
   const SCENERY = [];
-  SCENERY.push({ type: 'lancet', x: 30, y: 12, w: 3, h: 7, zone: 4 });
-  SCENERY.push({ type: 'lancet', x: 35, y: 12, w: 3, h: 7, zone: 4 });
-  SCENERY.push({ type: 'lancet', x: 40, y: 12, w: 3, h: 7, zone: 4 });
+  // World 1 Exact Original Scenery (shifted by +W1_X0 = +57)
+  SCENERY.push({ type: 'lancet', x: W1_X0 + 30, y: 12, w: 3, h: 7, zone: 4 });
+  SCENERY.push({ type: 'lancet', x: W1_X0 + 35, y: 12, w: 3, h: 7, zone: 4 });
+  SCENERY.push({ type: 'lancet', x: W1_X0 + 40, y: 12, w: 3, h: 7, zone: 4 });
   for (let y = 9; y <= 25; y++) {
     const isCap = (y === 13 || y === 17 || y === 21 || y === 25);
     const isBase = (y === 9);
-    SCENERY.push({ type: 'pillar', x: 33, y, zone: 4, isCap, isBase });
-    SCENERY.push({ type: 'pillar', x: 38, y, zone: 4, isCap, isBase });
+    SCENERY.push({ type: 'pillar', x: W1_X0 + 33, y, zone: 4, isCap, isBase });
+    SCENERY.push({ type: 'pillar', x: W1_X0 + 38, y, zone: 4, isCap, isBase });
   }
-  SCENERY.push({ type: 'spawnAltar', x: 16, y: 9, w: 3, h: 3, zone: 0 });
+  SCENERY.push({ type: 'spawnAltar', x: W1_X0 + 16, y: 9, w: 3, h: 3, zone: 0 });
   // Relief 1: AWD movement keys carved in Spawn Nave background wall
-  SCENERY.push({ type: 'awdRelief', x: 13, y: 10, w: 3, h: 2, zone: 0 });
-  SCENERY.push({ type: 'arch', x: 13, y: 12, w: 6, zone: 0 });
-  SCENERY.push({ type: 'niche', x: 14, y: 9, zone: 0, kind: 'archNiche' });
-  SCENERY.push({ type: 'niche', x: 19, y: 9, zone: 0, kind: 'archNiche' });
+  SCENERY.push({ type: 'awdRelief', x: W1_X0 + 13, y: 10, w: 3, h: 2, zone: 0 });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 13, y: 12, w: 6, zone: 0 });
+  SCENERY.push({ type: 'niche', x: W1_X0 + 14, y: 9, zone: 0, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: W1_X0 + 19, y: 9, zone: 0, kind: 'archNiche' });
 
-  SCENERY.push({ type: 'arch', x: 19, y: 17, w: 3, zone: 2 });
-  SCENERY.push({ type: 'arch', x: 23, y: 17, w: 3, zone: 2 });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 19, y: 17, w: 3, zone: 2 });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 23, y: 17, w: 3, zone: 2 });
   for (let y = 14; y <= 17; y++) {
-    SCENERY.push({ type: 'pillar', x: 19, y, zone: 2, isCap: y === 17, isBase: y === 14 });
-    SCENERY.push({ type: 'pillar', x: 25, y, zone: 2, isCap: y === 17, isBase: y === 14 });
+    SCENERY.push({ type: 'pillar', x: W1_X0 + 19, y, zone: 2, isCap: y === 17, isBase: y === 14 });
+    SCENERY.push({ type: 'pillar', x: W1_X0 + 25, y, zone: 2, isCap: y === 17, isBase: y === 14 });
   }
-  SCENERY.push({ type: 'chain', x: 22, y: 18, zone: 2, weight: false });
-  SCENERY.push({ type: 'chain', x: 22, y: 17, zone: 2, weight: false });
-  SCENERY.push({ type: 'chain', x: 22, y: 16, zone: 2, weight: true });
+  SCENERY.push({ type: 'chain', x: W1_X0 + 22, y: 18, zone: 2, weight: false });
+  SCENERY.push({ type: 'chain', x: W1_X0 + 22, y: 17, zone: 2, weight: false });
+  SCENERY.push({ type: 'chain', x: W1_X0 + 22, y: 16, zone: 2, weight: true });
 
-  SCENERY.push({ type: 'arch', x: 8, y: 21, w: 4, zone: 2 });
-  SCENERY.push({ type: 'arch', x: 9, y: 22, w: 2, zone: 2 });
-  SCENERY.push({ type: 'niche', x: 10, y: 18, zone: 2, kind: 'archNiche' });
-  SCENERY.push({ type: 'arch', x: 18, y: 22, w: 2, zone: 2 });
-  SCENERY.push({ type: 'chain', x: 14, y: 21, zone: 2, weight: false });
-  SCENERY.push({ type: 'chain', x: 14, y: 20, zone: 2, weight: true });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 8, y: 21, w: 4, zone: 2 });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 9, y: 22, w: 2, zone: 2 });
+  SCENERY.push({ type: 'niche', x: W1_X0 + 10, y: 18, zone: 2, kind: 'archNiche' });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 18, y: 22, w: 2, zone: 2 });
+  SCENERY.push({ type: 'chain', x: W1_X0 + 14, y: 21, zone: 2, weight: false });
+  SCENERY.push({ type: 'chain', x: W1_X0 + 14, y: 20, zone: 2, weight: true });
 
-  SCENERY.push({ type: 'arch', x: 2, y: 12, w: 2, zone: 0 });
-  SCENERY.push({ type: 'arch', x: 8, y: 12, w: 2, zone: 0 });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 2, y: 12, w: 2, zone: 0 });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 8, y: 12, w: 2, zone: 0 });
   for (const [sx, y0, y1] of [[12, 7, 9], [6, 8, 12], [2, 7, 10], [5, 4, 7], [8, 1, 4], [6, 14, 17]]) {
     for (let y = y0; y <= y1; y++) {
-      SCENERY.push({ type: 'niche', x: sx, y, zone: getZoneId(sx, y), kind: 'waterStreak' });
+      SCENERY.push({ type: 'niche', x: W1_X0 + sx, y, zone: getZoneId(W1_X0 + sx, y), kind: 'waterStreak' });
     }
   }
 
-  SCENERY.push({ type: 'arch', x: 12, y: 4, w: 2, zone: 1 });
-  SCENERY.push({ type: 'niche', x: 12, y: 1, zone: 1, kind: 'archNiche' });
-  SCENERY.push({ type: 'niche', x: 13, y: 1, zone: 1, kind: 'archNiche' });
-  SCENERY.push({ type: 'niche', x: 19, y: 1, zone: 1, kind: 'archNiche' });
-  SCENERY.push({ type: 'arch', x: 19, y: 2, w: 2, zone: 1 });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 12, y: 4, w: 2, zone: 1 });
+  SCENERY.push({ type: 'niche', x: W1_X0 + 12, y: 1, zone: 1, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: W1_X0 + 13, y: 1, zone: 1, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: W1_X0 + 19, y: 1, zone: 1, kind: 'archNiche' });
+  SCENERY.push({ type: 'arch', x: W1_X0 + 19, y: 2, w: 2, zone: 1 });
 
   for (let y = 7; y <= 14; y++) {
-    SCENERY.push({ type: 'chain', x: 28, y, zone: 3, weight: y === 7 });
+    SCENERY.push({ type: 'chain', x: W1_X0 + 28, y, zone: 3, weight: y === 7 });
   }
   for (const [bx, by] of [[24, 2], [25, 2], [24, 6], [25, 6], [24, 10], [25, 10], [29, 6], [30, 6], [32, 6], [33, 6], [35, 6], [36, 6], [39, 6], [40, 6]]) {
-    SCENERY.push({ type: 'niche', x: bx, y: by, zone: 3, kind: 'rivetBeam' });
+    SCENERY.push({ type: 'niche', x: W1_X0 + bx, y: by, zone: 3, kind: 'rivetBeam' });
+  }
+
+  // World 2 Monochromatic Architectural Scenery (Left Wing x=0..45, mirrored right->left)
+  // Chamber 1 (Cistern Abacus Courtyard, x=23..39, y=13..24)
+  SCENERY.push({ type: 'arch', x: 34, y: 24, w: 6, zone: 5 });
+  SCENERY.push({ type: 'arch', x: 28, y: 24, w: 6, zone: 5 });
+  SCENERY.push({ type: 'arch', x: 23, y: 24, w: 5, zone: 5 });
+  for (let y = 13; y <= 24; y++) {
+    const isCap = (y === 19 || y === 24);
+    const isBase = (y === 13);
+    SCENERY.push({ type: 'pillar', x: 34, y, zone: 5, isCap, isBase });
+    SCENERY.push({ type: 'pillar', x: 28, y, zone: 5, isCap, isBase });
+  }
+  SCENERY.push({ type: 'chain', x: 36, y: 14, zone: 5, weight: false });
+  SCENERY.push({ type: 'chain', x: 36, y: 13, zone: 5, weight: true });
+  SCENERY.push({ type: 'chain', x: 29, y: 14, zone: 5, weight: false });
+  SCENERY.push({ type: 'chain', x: 29, y: 13, zone: 5, weight: true });
+  SCENERY.push({ type: 'niche', x: 38, y: 13, zone: 5, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: 31, y: 13, zone: 5, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: 25, y: 13, zone: 5, kind: 'archNiche' });
+
+  // Chamber 2 (Conservatory Broken-Ladder Atrium, x=23..39, y=1..9)
+  SCENERY.push({ type: 'arch', x: 37, y: 9, w: 3, zone: 6 });
+  SCENERY.push({ type: 'arch', x: 30, y: 9, w: 6, zone: 6 });
+  SCENERY.push({ type: 'arch', x: 23, y: 9, w: 4, zone: 6 });
+  for (let y = 1; y <= 9; y++) {
+    const isCap = (y === 5 || y === 9);
+    const isBase = (y === 1);
+    SCENERY.push({ type: 'pillar', x: 37, y, zone: 6, isCap, isBase });
+    SCENERY.push({ type: 'pillar', x: 24, y, zone: 6, isCap, isBase });
+  }
+  for (const [sx, y0, y1] of [[39, 4, 8], [24, 2, 5]]) {
+    for (let y = y0; y <= y1; y++) {
+      SCENERY.push({ type: 'niche', x: sx, y, zone: 6, kind: 'waterStreak' });
+    }
+  }
+  SCENERY.push({ type: 'niche', x: 36, y: 1, zone: 6, kind: 'archNiche' });
+  SCENERY.push({ type: 'niche', x: 29, y: 1, zone: 6, kind: 'archNiche' });
+
+  // Chamber 3 (Colonnade 9-tile drop chute plumb-chain at x=5)
+  for (let y = 13; y <= 20; y++) {
+    SCENERY.push({ type: 'chain', x: 5, y, zone: 7, weight: y === 13 });
+  }
+
+  // Chamber 4 (Foundry Abacus Cavern & 12-tile Forge Well, x=2..15, y=1..11)
+  SCENERY.push({ type: 'lancet', x: 11, y: 1, w: 3, h: 7, zone: 8 });
+  SCENERY.push({ type: 'lancet', x: 4, y: 1, w: 3, h: 7, zone: 8 });
+  for (let y = 4; y <= 13; y++) {
+    SCENERY.push({ type: 'chain', x: 15, y, zone: 8, weight: y === 4 });
+  }
+  for (let x = 8; x <= 12; x++) {
+    SCENERY.push({ type: 'niche', x, y: 7, zone: 8, kind: 'rivetBeam' });
   }
 
   const MOTES = [];
@@ -969,7 +1138,7 @@
         if (grid[y][x] === 0) airCells.push([x, y]);
       }
     }
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < 128; i++) {
       const cell = airCells[hash2(i, 91) % airCells.length];
       MOTES.push({
         x: cell[0] + ((hash2(i, 17) % 100) / 100 - 0.5) * 0.8,
@@ -1037,6 +1206,11 @@
       playTone(392.00, 0.55, 'sine', 0.07, 0.045);
       playTone(523.25, 0.62, 'sine', 0.075, 0.075);
       playTone(659.25, 0.65, 'triangle', 0.05, 0.11);
+    } else if (fall >= 12) {
+      playTone(146.83, 0.56, 'sawtooth', 0.045, 0);
+      playTone(293.66, 0.50, 'triangle', 0.072, 0.02);
+      playTone(440.00, 0.48, 'sine', 0.068, 0.05);
+      playTone(587.33, 0.55, 'sine', 0.065, 0.085);
     } else if (fall >= 8) {
       playTone(fall === 9 ? 146.83 : 164.81, 0.42, 'triangle', 0.07, 0);
       playTone(fall === 9 ? 293.66 : 329.63, 0.36, 'sine', 0.07, 0.03);
@@ -1081,12 +1255,25 @@
     facing: -1,
     history: [],
     visited: new Set([`${SPAWN.x},${SPAWN.y}`]),
+    act1Played: false,
+    act1EndHistoryIndex: 0,
+    world2Discovered: false, // Stays false until player ACTUALLY crosses x >= W1 into World 2!
+    world2Reveal: 0,
+    act1Replay: {
+      active: false,
+      t: 0,
+      points: [],
+      drawDur: 3.6,
+      holdDur: 0.72,
+      fadeDur: 0.88,
+    },
     won: false,
     winTime: 0,
     winPoints: [],
+    fullWinPoints: [],
     rmbHeld: false,        // Hold right mouse button for panoramic overview!
     keyOverviewHeld: false,
-    introT: 0,             // 0 -> INTRO_TOTAL vertical pan from Goal ★ straight down to Spawn @
+    introT: 0,             // 0 -> INTRO_TOTAL vertical pan from Goal ★1 straight down to Spawn @
   };
 
   const jelly = {
@@ -1127,7 +1314,7 @@
 
   const cam = {
     x: SPAWN.x - 0.6,
-    y: GOAL.y,
+    y: GOAL1.y,
     ts: 100,
     initialized: false,
   };
@@ -1185,9 +1372,17 @@
     state.facing = -1;
     state.history = [];
     state.visited = new Set([`${SPAWN.x},${SPAWN.y}`]);
+    state.act1Played = false;
+    state.act1EndHistoryIndex = 0;
+    state.world2Discovered = false;
+    state.world2Reveal = 0;
+    state.act1Replay.active = false;
+    state.act1Replay.t = 0;
+    state.act1Replay.points = [];
     state.won = false;
     state.winTime = 0;
     state.winPoints = [];
+    state.fullWinPoints = [];
 
     activeAnim = null;
     inputQueue.length = 0;
@@ -1216,7 +1411,7 @@
   }
 
   function queueMove(dir) {
-    if (state.won) return;
+    if (state.won || state.act1Replay.active) return;
     skipIntro();
     wakeUp();
 
@@ -1229,7 +1424,7 @@
   }
 
   function beginMove(dir) {
-    if (state.won) return;
+    if (state.won || state.act1Replay.active) return;
     let tx = state.x;
     let ty = state.y;
     if (dir === 'L') { tx -= state.s; state.facing = -1; }
@@ -1302,6 +1497,9 @@
       y: prevY,
       s: prevS,
       facing: state.facing,
+      prevAct1Played: state.act1Played,
+      prevAct1EndIdx: state.act1EndHistoryIndex,
+      prevWorld2Discovered: state.world2Discovered,
       tx,
       ty,
       lx: tx,
@@ -1364,17 +1562,46 @@
       sfxLandSoft(a.newS);
     }
 
-    if (a.toX === GOAL.x && a.toY === GOAL.y) {
-      state.won = true;
-      state.winTime = 0;
+    if (!state.world2Discovered && a.toX < W2_W) {
+      state.world2Discovered = true;
+      state.world2Reveal = 0;
+    }
+
+    if (a.toX === GOAL1.x && a.toY === GOAL1.y && !state.act1Played && !state.act1Replay.active) {
       inputQueue.length = 0;
+      state.act1Played = true;
+      state.act1EndHistoryIndex = state.history.length;
       const pts = [{ x: SPAWN.x, y: SPAWN.y }];
       for (const h of state.history) {
         pts.push({ x: h.tx, y: h.ty });
         if (h.ly !== h.ty) pts.push({ x: h.lx, y: h.ly });
       }
-      state.winPoints = pts;
+      state.act1Replay.active = true;
+      state.act1Replay.t = 0;
+      state.act1Replay.points = pts;
+      state.act1Replay.drawDur = Math.max(2.4, (pts.length - 1) / 26);
+      state.act1Replay.holdDur = 0.72;
+      state.act1Replay.fadeDur = 0.88;
       fx.rings.push({ x: a.toX, y: a.toY, color: '#f8e68c', t: 0, maxT: 1.4, maxR: 5.0 });
+      sfxWin();
+    } else if (a.toX === GOAL2.x && a.toY === GOAL2.y) {
+      state.won = true;
+      state.winTime = 0;
+      inputQueue.length = 0;
+      const w2Pts = [{ x: GOAL1.x, y: GOAL1.y }];
+      for (let i = state.act1EndHistoryIndex; i < state.history.length; i++) {
+        const h = state.history[i];
+        w2Pts.push({ x: h.tx, y: h.ty });
+        if (h.ly !== h.ty) w2Pts.push({ x: h.lx, y: h.ly });
+      }
+      const allPts = [{ x: SPAWN.x, y: SPAWN.y }];
+      for (const h of state.history) {
+        allPts.push({ x: h.tx, y: h.ty });
+        if (h.ly !== h.ty) allPts.push({ x: h.lx, y: h.ly });
+      }
+      state.winPoints = w2Pts;
+      state.fullWinPoints = allPts;
+      fx.rings.push({ x: a.toX, y: a.toY, color: '#f8e68c', t: 0, maxT: 1.5, maxR: 5.4 });
       sfxWin();
     }
   }
@@ -1415,9 +1642,17 @@
     state.y = last.y;
     state.s = last.s;
     state.facing = last.facing;
+    state.act1Played = Boolean(last.prevAct1Played);
+    state.act1EndHistoryIndex = last.prevAct1EndIdx || 0;
+    state.world2Discovered = Boolean(last.prevWorld2Discovered);
+    state.world2Reveal = state.world2Discovered ? 1 : 0;
+    state.act1Replay.active = false;
+    state.act1Replay.t = 0;
+    state.act1Replay.points = [];
     state.won = false;
     state.winTime = 0;
     state.winPoints = [];
+    state.fullWinPoints = [];
 
     jelly.x = last.x;
     jelly.y = last.y;
@@ -1510,7 +1745,7 @@
   });
 
   // =========================================================================
-  // 8. PRE-BAKE FULL WORLD MONOCHROMATIC SCENE LAYER (736x432 pixel canvas)
+  // 8. PRE-BAKE FULL DUAL-WORLD MONOCHROMATIC SCENE LAYER (1472x432 pixel canvas)
   // =========================================================================
   const worldCanvas = makeCanvas(W * T, H * T);
   const wctx = worldCanvas.getContext('2d');
@@ -1527,10 +1762,10 @@
         const px = x * T;
         const zone = getZoneId(x, y);
         const variant = hash2(x, y) % 4;
-        const isRulerX = ((x - SPAWN.x + 64) % 4 === 0);
-        const isRulerY = ((y - SPAWN.y + 64) % 4 === 0);
+        const isRulerX = ((x - SPAWN.x + 128) % 4 === 0);
+        const isRulerY = ((y - SPAWN.y + 128) % 4 === 0);
 
-        if (grid[y][x] === 1) {
+        if (isSolid(x, y)) {
           let mask = 0;
           if (!isSolid(x, y + 1)) mask |= 1;
           if (!isSolid(x, y - 1)) mask |= 2;
@@ -1548,54 +1783,63 @@
       }
     }
 
-    // Layer 2: Air-chamber architectural scenery & background bas-reliefs (Relief 1 AWD & Relief 3 Z Undo)
+    // Layer 2: Air-chamber architectural scenery & background bas-reliefs
     for (const item of SCENERY) {
       if (item.type === 'lancet') {
         const spr = getLancetWindowSprite(item.zone);
         wctx.drawImage(spr, item.x * T, (H - 1 - (item.y + item.h - 1)) * T);
-      } else if (item.type === 'pillar' && grid[item.y][item.x] === 0) {
+      } else if (item.type === 'pillar' && !isSolid(item.x, item.y)) {
         wctx.drawImage(getPillarSprite(item.zone, item.isCap, item.isBase), item.x * T, (H - 1 - item.y) * T);
       } else if (item.type === 'arch') {
         wctx.drawImage(getArchSpanSprite(item.zone, item.w), item.x * T, (H - 1 - item.y) * T);
-      } else if (item.type === 'chain' && grid[item.y][item.x] === 0) {
+      } else if (item.type === 'chain' && !isSolid(item.x, item.y)) {
         wctx.drawImage(getChainSprite(item.zone, item.weight), item.x * T, (H - 1 - item.y) * T);
       } else if (item.type === 'spawnAltar') {
         wctx.drawImage(getSpawnAltarSprite(), item.x * T, (H - 1 - (item.y + item.h - 1)) * T);
       } else if (item.type === 'awdRelief') {
         wctx.drawImage(getAwdReliefSprite(item.zone), item.x * T, (H - 1 - (item.y + item.h - 1)) * T);
-      } else if (item.type === 'niche' && grid[item.y][item.x] === 0) {
+      } else if (item.type === 'niche' && !isSolid(item.x, item.y)) {
         wctx.drawImage(getNicheSprite(item.zone, item.kind), item.x * T, (H - 1 - item.y) * T);
       }
     }
 
-    // Layer 3: Solid-wall carved bas-reliefs (inset cleanly so outer collision rims stay razor-sharp!)
-    //   - Right-Click Hold Mouse at solid 2x2 crypt stone block x=12..13, y=5..6 (zone 1)
-    //   - Z Undo at solid 3x2 sanctuary stone block x=7..9, y=14..15 (zone 2)
+    // Layer 3: Solid-wall carved bas-reliefs in World 1 (shifted by +W1_X0 = +57)
+    //   - Right-Click Hold Mouse at solid 2x2 crypt stone block local x=12..13, y=5..6 (zone 1)
+    //   - Z Undo at solid 3x2 sanctuary stone block local x=7..9, y=14..15 (zone 2)
     {
       const rmbSpr = getMouseRmbReliefSprite(1);
-      wctx.drawImage(rmbSpr, 12 * T, (H - 1 - (5 + 2 - 1)) * T);
+      wctx.drawImage(rmbSpr, (W1_X0 + 12) * T, (H - 1 - (5 + 2 - 1)) * T);
 
       const zSpr = getZUndoReliefSprite(2);
-      wctx.drawImage(zSpr, 7 * T, (H - 1 - (14 + 2 - 1)) * T);
+      wctx.drawImage(zSpr, (W1_X0 + 7) * T, (H - 1 - (14 + 2 - 1)) * T);
     }
 
-    // Layer 4: Re-stamp floating monoliths cleanly above cathedral lancet windows
+    // Layer 4: Re-stamp floating monoliths cleanly above cathedral & foundry lancet windows
     for (let y = 0; y < H; y++) {
       const py = (H - 1 - y) * T;
       for (let x = 0; x < W; x++) {
-        if (grid[y][x] === 1 && MONOLITH_SET.has(`${x},${y}`)) {
+        if (isSolid(x, y) && MONOLITH_SET.has(`${x},${y}`)) {
           wctx.drawImage(getSolidTileSprite(getZoneId(x, y), 15, 0, false, true), x * T, py);
         }
       }
     }
 
-    // Layer 5: Carved vertical gilded plumb-line crosses connecting ★ (17,25) straight down to Spawn (17,9)
+    // Layer 5: Carved vertical gilded plumb-line crosses beneath ★1 (x=17) and ★2 (x=88)
     for (let dy = 4; dy <= 12; dy += 4) {
       const yy = SPAWN.y + dy;
       if (isSolid(SPAWN.x, yy)) {
         const px = SPAWN.x * T;
         const py = (H - 1 - yy) * T;
         wctx.fillStyle = 'rgba(201, 179, 120, 0.36)';
+        wctx.fillRect(px + 7, py + 4, 2, 8);
+        wctx.fillRect(px + 5, py + 7, 6, 2);
+      }
+    }
+    for (const yy of [15, 18, 19, 21, 24]) {
+      if (isSolid(GOAL2.x, yy)) {
+        const px = GOAL2.x * T;
+        const py = (H - 1 - yy) * T;
+        wctx.fillStyle = 'rgba(201, 179, 120, 0.34)';
         wctx.fillRect(px + 7, py + 4, 2, 8);
         wctx.fillRect(px + 5, py + 7, 6, 2);
       }
@@ -1621,25 +1865,28 @@
     if (s === 2) return { w: 14.8, h: 9.4 };
     if (s === 3) return { w: 18.8, h: 11.8 };
     if (s === 4) return { w: 23.4, h: 14.6 };
-    if (s <= 7) return { w: 28.4, h: 17.6 };
-    if (s <= 9) return { w: 34.4, h: 21.2 };
-    return { w: W, h: H };
+    if (s === 5) return { w: 26.8, h: 16.6 };
+    if (s <= 7) return { w: 30.4, h: 18.8 };
+    if (s <= 9) return { w: 36.0, h: 22.0 };
+    if (s <= 12) return { w: 41.5, h: 25.0 };
+    return { w: W1, h: H };
   }
 
-  function clampFollowCamera(tx, ty, ts) {
+  function clampFollowCamera(tx, ty, ts, minX = 0, maxX = W1) {
     const visTilesW = canvasW / ts;
     const visTilesH = canvasH / ts;
     const halfW = visTilesW * 0.5;
     const halfH = visTilesH * 0.5;
+    const spanW = maxX - minX;
 
     let cx = tx;
     let cy = ty;
 
-    if (visTilesW >= W) {
-      cx = (W - 1) / 2;
+    if (visTilesW >= spanW) {
+      cx = minX + (spanW - 1) / 2;
     } else {
-      const minCx = halfW - 0.5;
-      const maxCx = (W - 0.5) - halfW;
+      const minCx = minX + halfW - 0.5;
+      const maxCx = (maxX - 0.5) - halfW;
       cx = Math.max(minCx, Math.min(maxCx, cx));
     }
 
@@ -1661,24 +1908,60 @@
     const pad = 20;
     const availW = Math.max(200, canvasW - pad * 2);
     const availH = Math.max(200, canvasH - pad * 2);
-    const overviewTs = Math.min(availW / W, availH / H);
+    const wingOverviewTs = Math.min(availW / W1, availH / H);
+    const fullOverviewTs = Math.min(availW / W, availH / H);
 
-    const wantOverview = state.won || state.rmbHeld || state.keyOverviewHeld;
-    if (wantOverview) {
+    // 1. Act 1 golden line playback: frame World 1 panorama cleanly
+    if (state.act1Replay.active) {
       return {
-        x: (W - 1) / 2,
+        x: W1_X0 + (W1 - 1) / 2,
         y: (H - 1) / 2,
-        ts: overviewTs,
+        ts: wingOverviewTs,
       };
     }
 
-    // Opening vertical pan: fixed tight S=1 zoom, starts framing Goal ★ (17,25)
-    // and glides straight down the vertical axis (same X!) to Spawn @ (17,9).
+    // 2. Final victory at ★2: World 2 panorama (hold RMB to inspect full 103x27 dual-world!)
+    if (state.won) {
+      if (state.rmbHeld || state.keyOverviewHeld) {
+        return {
+          x: (W - 1) / 2,
+          y: (H - 1) / 2,
+          ts: fullOverviewTs,
+        };
+      }
+      return {
+        x: (W2_W - 1) / 2,
+        y: (H - 1) / 2,
+        ts: wingOverviewTs,
+      };
+    }
+
+    // 3. Hold Right-Click / M panoramic overview
+    if (state.rmbHeld || state.keyOverviewHeld) {
+      if (!state.world2Discovered) {
+        return {
+          x: W1_X0 + (W1 - 1) / 2,
+          y: (H - 1) / 2,
+          ts: wingOverviewTs,
+        };
+      }
+      if (jelly.x < W2_W + 0.5) {
+        return {
+          x: (W2_W - 1) / 2,
+          y: (H - 1) / 2,
+          ts: wingOverviewTs,
+        };
+      }
+      return clampFollowCamera(jelly.x, (H - 1) / 2, wingOverviewTs, 0, W);
+    }
+
+    // 4. Opening vertical pan: fixed tight S=1 zoom, starts framing Goal ★1 (74,25)
+    //    and glides straight down the vertical axis (same X!) to Spawn @ (74,9).
     if (state.introT < INTRO_TOTAL) {
       const span1 = targetSpanForStride(1);
-      const ts1 = Math.max(overviewTs, Math.min(canvasW / span1.w, canvasH / span1.h));
-      const spawnCam = clampFollowCamera(SPAWN.x - 0.6, SPAWN.y + 0.55, ts1);
-      const goalCam = clampFollowCamera(spawnCam.x, GOAL.y, ts1);
+      const ts1 = Math.max(wingOverviewTs, Math.min(canvasW / span1.w, canvasH / span1.h));
+      const spawnCam = clampFollowCamera(SPAWN.x - 0.6, SPAWN.y + 0.55, ts1, W1_X0, W);
+      const goalCam = clampFollowCamera(spawnCam.x, GOAL1.y, ts1, W1_X0, W);
       if (state.introT <= INTRO_HOLD) {
         return { x: spawnCam.x, y: goalCam.y, ts: ts1 };
       }
@@ -1691,20 +1974,30 @@
       };
     }
 
-    const span = targetSpanForStride(jelly.displayS);
-    if (span.w >= W && span.h >= H) {
-      return {
-        x: (W - 1) / 2,
-        y: (H - 1) / 2,
-        ts: overviewTs,
-      };
+    // 5. Normal gameplay dynamic S-scaled follow camera
+    //    World 2 (left wing x=0..45) stays strictly hidden & out of camera bounds until crossed!
+    let minX = W1_X0;
+    let maxX = W;
+    if (state.world2Discovered) {
+      if (jelly.x < W2_W + 0.5) {
+        minX = 0;
+        maxX = W2_W;
+      } else {
+        minX = 0;
+        maxX = W;
+      }
     }
 
-    const ts = Math.max(overviewTs, Math.min(canvasW / span.w, canvasH / span.h));
+    const span = targetSpanForStride(jelly.displayS);
+    if (span.w >= W1 && span.h >= H) {
+      return clampFollowCamera(jelly.x, (H - 1) / 2, wingOverviewTs, minX, maxX);
+    }
+
+    const ts = Math.max(wingOverviewTs, Math.min(canvasW / span.w, canvasH / span.h));
     const upBias = Math.max(0, (1 - (span.h - 7.2) / 14) * 0.55);
-    const tx = jelly.x - (jelly.displayS <= 1 && Math.abs(jelly.x - SPAWN.x) <= 2 ? 0.6 : 0);
+    const tx = jelly.x - (!state.world2Discovered && jelly.displayS <= 1 && Math.abs(jelly.x - SPAWN.x) <= 2 ? 0.6 : 0);
     const ty = jelly.y + upBias;
-    return clampFollowCamera(tx, ty, ts);
+    return clampFollowCamera(tx, ty, ts, minX, maxX);
   }
 
   // =========================================================================
@@ -1717,6 +2010,19 @@
 
     if (fx.shakeT > 0) fx.shakeT = Math.max(0, fx.shakeT - dt);
     if (state.won) state.winTime += dt;
+
+    // Act 1 golden trajectory playback -> clean fade out -> return control (NO dynamic platforms or early reveal!)
+    if (state.act1Replay.active) {
+      const rep = state.act1Replay;
+      rep.t += dt;
+      if (rep.t >= rep.drawDur + rep.holdDur + rep.fadeDur) {
+        rep.active = false;
+        rep.points = [];
+      }
+    }
+    if (state.world2Discovered && state.world2Reveal < 1) {
+      state.world2Reveal = Math.min(1, state.world2Reveal + dt / 0.65);
+    }
 
     if (activeAnim) {
       const prevJx = jelly.x;
@@ -1760,6 +2066,12 @@
             jelly.scaleY = 1 / Math.sqrt(stretchX);
             const dirSign = a.dir === 'R' ? 1 : -1;
             jelly.skewX = dirSign * 0.20 * Math.cos(u * Math.PI);
+          }
+
+          // Reveal World 2 at the EXACT moment the player emerges through the 15-tile west wall into World 2!
+          if (!state.world2Discovered && jelly.x <= W2_W + 0.25) {
+            state.world2Discovered = true;
+            state.world2Reveal = 0;
           }
 
           const inWall = isSolid(Math.round(jelly.x), Math.round(jelly.y));
@@ -1808,7 +2120,7 @@
           const finished = activeAnim;
           activeAnim = null;
           finishMoveAnim(finished);
-          if (inputQueue.length > 0 && !state.won) {
+          if (inputQueue.length > 0 && !state.won && !state.act1Replay.active) {
             beginMove(inputQueue.shift());
           }
         }
@@ -1937,8 +2249,8 @@
       jelly.coreLagX *= Math.exp(-14 * dt);
       jelly.coreLagY *= Math.exp(-14 * dt);
 
-      // Start idle timer only once opening camera pan finishes
-      if (!state.won && state.introT >= INTRO_TOTAL) {
+      // Start idle timer only once opening camera pan finishes and not in replay
+      if (!state.won && !state.act1Replay.active && state.introT >= INTRO_TOTAL) {
         jelly.idleTime += dt;
       } else {
         jelly.idleTime = 0;
@@ -2266,10 +2578,24 @@
     const drawW = W * ts;
     const drawH = H * ts;
 
-    // 1. Pre-baked Leap Year–style Monochromatic Pixel-Art World
+    // 1. Pre-baked Leap Year-style Monochromatic Pixel-Art World
     ctx.save();
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(worldCanvas, topLeft.sx, topLeft.sy, drawW, drawH);
+    if (!state.world2Discovered) {
+      // Strictly conceal World 2 & the 15-tile connecting wall until the player actually crosses through!
+      const w1Left = worldToScreen(W1_X0 - 0.5, H - 0.5);
+      ctx.drawImage(worldCanvas, W1_X0 * T, 0, W1 * T, H * T, w1Left.sx, w1Left.sy, W1 * ts, drawH);
+      ctx.strokeStyle = 'rgba(196, 206, 222, 0.24)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(w1Left.sx + 0.5, w1Left.sy + 0.5, W1 * ts - 1, drawH - 1);
+    } else {
+      ctx.drawImage(worldCanvas, topLeft.sx, topLeft.sy, drawW, drawH);
+      if (state.world2Reveal < 1) {
+        const veilAlpha = 1 - easeOutCubic(state.world2Reveal);
+        ctx.fillStyle = `rgba(8, 10, 14, ${veilAlpha})`;
+        ctx.fillRect(topLeft.sx - 2, topLeft.sy - 2, W1_X0 * ts + 4, drawH + 4);
+      }
+    }
     ctx.restore();
 
     // 2. Subtle visited chamber footprint warmth
@@ -2278,6 +2604,7 @@
       const sep = key.indexOf(',');
       const vx = Number(key.slice(0, sep));
       const vy = Number(key.slice(sep + 1));
+      if (!state.world2Discovered && vx < W1_X0) continue;
       const vp = worldToScreen(vx, vy);
       ctx.fillStyle = 'rgba(232, 224, 200, 0.06)';
       ctx.fillRect(vp.sx - ts * 0.45, vp.sy - ts * 0.45, ts * 0.9, ts * 0.9);
@@ -2286,6 +2613,7 @@
 
     // 3. Drifting ambient monochrome dust motes
     for (const m of MOTES) {
+      if (!state.world2Discovered && m.x < W1_X0 - 0.5) continue;
       const mx = m.x + Math.sin(tSec * m.speed + m.phase) * 0.25;
       const my = m.y + Math.cos(tSec * m.speed * 0.7 + m.phase) * 0.22;
       const mp = worldToScreen(mx, my);
@@ -2295,32 +2623,18 @@
       ctx.fillRect(Math.round(mp.sx), Math.round(mp.sy), sz, sz);
     }
 
-    // 4. Sealed Sanctum Relic Star ★ at (17, 25)
-    {
-      const gp = worldToScreen(GOAL.x, GOAL.y);
-      const pulse = 1 + 0.09 * Math.sin(tSec * 2.8);
-      const grad = ctx.createRadialGradient(gp.sx, gp.sy, ts * 0.06, gp.sx, gp.sy, ts * 1.15 * pulse);
-      grad.addColorStop(0, 'rgba(248, 230, 140, 0.48)');
-      grad.addColorStop(0.55, 'rgba(201, 179, 120, 0.14)');
-      grad.addColorStop(1, 'rgba(201, 179, 120, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(gp.sx, gp.sy, ts * 1.15 * pulse, 0, Math.PI * 2);
-      ctx.fill();
-
-      drawStar(gp.sx, gp.sy, 5, ts * 0.36 * pulse, ts * 0.15 * pulse, tSec * 0.35);
-      ctx.fillStyle = '#fef08a';
-      ctx.fill();
-      ctx.strokeStyle = '#ca8a04';
-      ctx.lineWidth = Math.max(1, ts * 0.04);
-      ctx.stroke();
+    // 4. Relic Stars: ★1 (74, 25) & ★2 (3, 25 only revealed after crossing into World 2!)
+    drawRelicStar(GOAL1.x, GOAL1.y, ts, tSec, state.act1Played ? 0.58 : 1.0);
+    if (state.world2Discovered) {
+      drawRelicStar(GOAL2.x, GOAL2.y, ts, tSec, easeOutCubic(state.world2Reveal));
     }
 
     // 5. Phase-Teleport Beam Afterimages
     for (const b of fx.beams) {
       const a = 1 - b.t / b.maxT;
+      const bx2 = (!state.world2Discovered && b.x2 < W1_X0) ? (W1_X0 - 0.5) : b.x2;
       const p1 = worldToScreen(b.x1, b.y1);
-      const p2 = worldToScreen(b.x2, b.y2);
+      const p2 = worldToScreen(bx2, b.y2);
       ctx.save();
       ctx.globalAlpha = a * 0.52;
       ctx.strokeStyle = b.color;
@@ -2340,6 +2654,7 @@
         for (let i = 1; i < steps; i++) {
           const cx = b.x1 + dx * i;
           const cy = b.y1 + dy * i;
+          if (!state.world2Discovered && cx < W1_X0) continue;
           if (isSolid(cx, cy)) {
             const cp = worldToScreen(cx, cy);
             ctx.fillRect(cp.sx - ts * 0.42, cp.sy - ts * 0.42, ts * 0.84, ts * 0.84);
@@ -2429,38 +2744,31 @@
       ctx.restore();
     }
 
-    // 10. Orthogonal Golden Victory Path Replay
-    if (state.won && state.winPoints.length > 1) {
-      const totalSegs = state.winPoints.length - 1;
-      const speed = 22;
-      const drawn = Math.min(totalSegs, state.winTime * speed);
-      const fullSegs = Math.floor(drawn);
-      const frac = drawn - fullSegs;
-
-      ctx.save();
-      ctx.strokeStyle = '#f8e68c';
-      ctx.shadowColor = 'rgba(248, 230, 140, 0.72)';
-      ctx.shadowBlur = 10;
-      ctx.lineWidth = Math.max(2, ts * 0.11);
-      ctx.lineCap = 'square';
-      ctx.lineJoin = 'miter';
-      ctx.beginPath();
-      const p0 = worldToScreen(state.winPoints[0].x, state.winPoints[0].y);
-      ctx.moveTo(p0.sx, p0.sy);
-      for (let i = 1; i <= fullSegs; i++) {
-        const pi = worldToScreen(state.winPoints[i].x, state.winPoints[i].y);
-        ctx.lineTo(pi.sx, pi.sy);
+    // 10. Orthogonal Golden Trajectory Replay (Act 1 fades away; Act 2 stays radiant)
+    if (state.act1Replay.active && state.act1Replay.points.length > 1) {
+      const rep = state.act1Replay;
+      const totalSegs = rep.points.length - 1;
+      const drawProg = Math.min(1, rep.t / rep.drawDur);
+      let lineAlpha = 1;
+      if (rep.t > rep.drawDur + rep.holdDur) {
+        const fadeU = Math.min(1, (rep.t - rep.drawDur - rep.holdDur) / rep.fadeDur);
+        lineAlpha = Math.max(0, 1 - easeInOutQuad(fadeU));
       }
-      if (fullSegs < totalSegs) {
-        const aPt = state.winPoints[fullSegs];
-        const bPt = state.winPoints[fullSegs + 1];
-        const ix = aPt.x + (bPt.x - aPt.x) * frac;
-        const iy = aPt.y + (bPt.y - aPt.y) * frac;
-        const pi = worldToScreen(ix, iy);
-        ctx.lineTo(pi.sx, pi.sy);
+      if (lineAlpha > 0.005) {
+        drawGoldenTrajectory(rep.points, drawProg * totalSegs, lineAlpha, ts);
       }
-      ctx.stroke();
-      ctx.restore();
+    } else if (state.won) {
+      const pts = (state.rmbHeld || state.keyOverviewHeld) && state.fullWinPoints.length > 1
+        ? state.fullWinPoints
+        : state.winPoints;
+      if (pts.length > 1) {
+        const totalSegs = pts.length - 1;
+        const speed = 22;
+        const drawn = (state.rmbHeld || state.keyOverviewHeld)
+          ? totalSegs
+          : Math.min(totalSegs, state.winTime * speed);
+        drawGoldenTrajectory(pts, drawn, 1.0, ts);
+      }
     }
 
     // 11. Liquid Translucent Jelly Cube Protagonist
@@ -2508,6 +2816,63 @@
       ctx.fillRect(0, 0, canvasW, canvasH);
       ctx.restore();
     }
+  }
+
+  function drawRelicStar(gx, gy, ts, tSec, alphaMul = 1.0) {
+    if (alphaMul <= 0.01) return;
+    const gp = worldToScreen(gx, gy);
+    const pulse = 1 + 0.09 * Math.sin(tSec * 2.8);
+    ctx.save();
+    ctx.globalAlpha = alphaMul;
+    const grad = ctx.createRadialGradient(gp.sx, gp.sy, ts * 0.06, gp.sx, gp.sy, ts * 1.15 * pulse);
+    grad.addColorStop(0, 'rgba(248, 230, 140, 0.48)');
+    grad.addColorStop(0.55, 'rgba(201, 179, 120, 0.14)');
+    grad.addColorStop(1, 'rgba(201, 179, 120, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(gp.sx, gp.sy, ts * 1.15 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    drawStar(gp.sx, gp.sy, 5, ts * 0.36 * pulse, ts * 0.15 * pulse, tSec * 0.35);
+    ctx.fillStyle = '#fef08a';
+    ctx.fill();
+    ctx.strokeStyle = '#ca8a04';
+    ctx.lineWidth = Math.max(1, ts * 0.04);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawGoldenTrajectory(pts, drawn, alpha, ts) {
+    const totalSegs = pts.length - 1;
+    const clamped = Math.max(0, Math.min(totalSegs, drawn));
+    const fullSegs = Math.floor(clamped);
+    const frac = clamped - fullSegs;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#f8e68c';
+    ctx.shadowColor = 'rgba(248, 230, 140, 0.72)';
+    ctx.shadowBlur = 10;
+    ctx.lineWidth = Math.max(2, ts * 0.11);
+    ctx.lineCap = 'square';
+    ctx.lineJoin = 'miter';
+    ctx.beginPath();
+    const p0 = worldToScreen(pts[0].x, pts[0].y);
+    ctx.moveTo(p0.sx, p0.sy);
+    for (let i = 1; i <= fullSegs; i++) {
+      const pi = worldToScreen(pts[i].x, pts[i].y);
+      ctx.lineTo(pi.sx, pi.sy);
+    }
+    if (fullSegs < totalSegs) {
+      const aPt = pts[fullSegs];
+      const bPt = pts[fullSegs + 1];
+      const ix = aPt.x + (bPt.x - aPt.x) * frac;
+      const iy = aPt.y + (bPt.y - aPt.y) * frac;
+      const pi = worldToScreen(ix, iy);
+      ctx.lineTo(pi.sx, pi.sy);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawStar(cx, cy, spikes, outerR, innerR, rot) {

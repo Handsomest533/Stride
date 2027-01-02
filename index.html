@@ -332,6 +332,27 @@
       '.#...',
       '#####',
     ],
+    UP: [
+      '..#..',
+      '.###.',
+      '#####',
+      '..#..',
+      '..#..',
+    ],
+    LEFT: [
+      '..#..',
+      '.##..',
+      '#####',
+      '.##..',
+      '..#..',
+    ],
+    RIGHT: [
+      '..#..',
+      '..##.',
+      '#####',
+      '..##.',
+      '..#..',
+    ],
   };
 
   function drawBitmap(g, rows, ox, oy, col) {
@@ -1042,9 +1063,9 @@
     return c;
   }
 
-  // Mobile Relief 1 (Spawn Nave background wall, 48x32): Virtual Joystick Bas-Relief (Left / Up / Right only)
-  function getMobileJoystickReliefSprite(zoneId) {
-    const key = `mobileJoyRelief|${zoneId}`;
+  // Mobile Relief 1 (Spawn Nave background wall, 48x32): 3-Key Arrow Bas-Relief (Left / Up / Right only)
+  function getMobileKeypadReliefSprite(zoneId) {
+    const key = `mobileKeypadRelief|${zoneId}`;
     if (propSpriteCache.has(key)) return propSpriteCache.get(key);
     const pal = ZONES[zoneId];
     const pw = 3 * T, ph = 2 * T; // 48 x 32
@@ -1053,56 +1074,14 @@
     const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
 
     drawPlaqueFrame(g, 3, 2, 42, 28, pal, false);
-
-    // Recessed circular joystick well centered at (24, 17)
-    const cx = 24, cy = 17;
-    for (let dy = -9; dy <= 9; dy++) {
-      for (let dx = -9; dx <= 9; dx++) {
-        const d2 = dx * dx + dy * dy;
-        if (d2 <= 82 && d2 >= 62) {
-          px(cx + dx, cy + dy, 1, 1, dy < 0 ? pal.stone0 : pal.scHi);
-        } else if (d2 < 62) {
-          px(cx + dx, cy + dy, 1, 1, pal.stone1);
-        }
-      }
-    }
-    // Subtle dark inner well shadow
-    for (let dy = -7; dy <= 7; dy++) {
-      for (let dx = -7; dx <= 7; dx++) {
-        if (dx * dx + dy * dy <= 45) px(cx + dx, cy + dy, 1, 1, pal.air0);
-      }
-    }
-
-    // Raised sculpted circular thumbstick puck centered at (24, 17)
-    for (let dy = -4; dy <= 4; dy++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        if (dx * dx + dy * dy <= 18) px(cx + dx + 1, cy + dy + 1, pal.stone0);
-      }
-    }
-    for (let dy = -4; dy <= 4; dy++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        const d2 = dx * dx + dy * dy;
-        if (d2 <= 18) {
-          const isRim = d2 >= 11;
-          px(cx + dx, cy + dy, 1, 1, isRim ? (dy <= 0 ? pal.rim : pal.scHi) : pal.scenery);
-        }
-      }
-    }
-    px(cx - 2, cy - 2, 2, 1, pal.rim);
-    px(cx - 2, cy - 1, 1, 1, pal.rim);
-
-    // 3 proud directional relief chevrons (Up, Left, Right — NO Down!)
-    const UP_ARROW = ['..#..', '.###.', '#####'];
-    const LEFT_ARROW = ['..#', '.##', '###', '.##', '..#'];
-    const RIGHT_ARROW = ['#..', '##.', '###', '##.', '#..'];
-    drawBitmap(g, UP_ARROW, 22, 5, pal.stone0);
-    drawBitmap(g, UP_ARROW, 22, 4, pal.rim);
-    drawBitmap(g, LEFT_ARROW, 9, 16, pal.stone0);
-    drawBitmap(g, LEFT_ARROW, 9, 15, pal.rim);
-    drawBitmap(g, RIGHT_ARROW, 37, 16, pal.stone0);
-    drawBitmap(g, RIGHT_ARROW, 37, 15, pal.rim);
-    // Quiet recessed blind notch at bottom (visually reinforcing no-down axiom!)
-    px(23, 27, 2, 1, pal.stone1);
+    // Sculpted inverted-T arrow keycap triad without Down: Up centered above Left and Right
+    drawStoneKeycap(g, 18, 4, 'UP', pal);
+    drawStoneKeycap(g, 6, 16, 'LEFT', pal);
+    drawStoneKeycap(g, 30, 16, 'RIGHT', pal);
+    // Quiet recessed blind stone socket beneath Up (visually reinforcing no-down axiom!)
+    px(19, 17, 9, 9, pal.stone1);
+    px(20, 18, 7, 7, pal.air0);
+    px(23, 21, 1, 1, pal.scenery);
 
     propSpriteCache.set(key, c);
     return c;
@@ -1938,25 +1917,18 @@
     } catch (_) {}
   }
 
-  const JOY_ACTIVATE = 0.52;
-  const JOY_RELEASE = 0.34;
-  const JOY_HOLD_INITIAL = 0.46;
-  const JOY_HOLD_REPEAT = 0.30;
-  const MOBILE_RESET_SHOW_SEC = 1.0;
-  const MOBILE_RESET_HOLD_SEC = 7.0;
+  const KEY_HOLD_INITIAL = 0.42;
+  const KEY_HOLD_REPEAT = 0.24;
+  const MOBILE_RESET_SHOW_SEC = 0.55;
+  const MOBILE_RESET_HOLD_SEC = 3.0;
 
   const mobile = {
     touches: new Map(), // id -> { x, y }
     waitingAllUp: false,
-    joy: {
+    key: {
       touchId: null,
       active: false,
-      dx: 0,
-      dy: 0,
-      visDx: 0,
-      visDy: 0,
       dir: null,
-      armed: true,
       holdTimer: 0,
       repeatStage: 0,
     },
@@ -1976,71 +1948,59 @@
     lastTap: null,   // { x, y, time }
   };
 
-  function getJoystickMetrics() {
-    const r = Math.max(46, Math.min(64, Math.round(Math.min(canvasW, canvasH) * 0.165)));
-    const cx = r + 26;
-    const cy = canvasH - (r + 22);
-    return { cx, cy, r, grabR: r * 1.6 };
+  function getMobileKeypadLayout() {
+    const sz = Math.max(46, Math.min(60, Math.round(Math.min(canvasW, canvasH) * 0.14)));
+    const gapX = Math.round(sz * 0.44);
+    const gapY = Math.round(sz * 0.18);
+    const left = 22;
+    const bottom = 20;
+    const rowBotY = canvasH - bottom - sz;
+    const rowTopY = rowBotY - gapY - sz;
+    const buttons = [
+      { dir: 'L', x: left, y: rowBotY, w: sz, h: sz },
+      { dir: 'R', x: left + sz + gapX, y: rowBotY, w: sz, h: sz },
+      { dir: 'U', x: left + Math.round((sz + gapX) * 0.5), y: rowTopY, w: sz, h: sz },
+    ];
+    const padRect = {
+      x: left - 12,
+      y: rowTopY - 12,
+      w: sz * 2 + gapX + 24,
+      h: sz * 2 + gapY + 24,
+    };
+    return { sz, buttons, padRect };
   }
 
-  function resetJoystick() {
-    mobile.joy.touchId = null;
-    mobile.joy.active = false;
-    mobile.joy.dx = 0;
-    mobile.joy.dy = 0;
-    mobile.joy.dir = null;
-    mobile.joy.armed = true;
-    mobile.joy.holdTimer = 0;
-    mobile.joy.repeatStage = 0;
+  function hitTestMobileKeypad(px, py) {
+    const { buttons } = getMobileKeypadLayout();
+    const slop = 4;
+    for (const b of buttons) {
+      if (px >= b.x - slop && px <= b.x + b.w + slop && py >= b.y - slop && py <= b.y + b.h + slop) {
+        return b.dir;
+      }
+    }
+    return null;
+  }
+
+  function isInsideMobileKeypadZone(px, py) {
+    const { padRect } = getMobileKeypadLayout();
+    return px >= padRect.x && px <= padRect.x + padRect.w && py >= padRect.y && py <= padRect.y + padRect.h;
+  }
+
+  function resetMobileKey() {
+    mobile.key.touchId = null;
+    mobile.key.active = false;
+    mobile.key.dir = null;
+    mobile.key.holdTimer = 0;
+    mobile.key.repeatStage = 0;
   }
 
   function clearMobileGestures() {
     mobile.touches.clear();
     mobile.waitingAllUp = false;
-    resetJoystick();
+    resetMobileKey();
     mobile.pinch.active = false;
     mobile.playTouch = null;
     mobile.lastTap = null;
-  }
-
-  function evaluateJoystickInput(triggerImmediately) {
-    const j = mobile.joy;
-    if (!j.active) return;
-    const { r } = getJoystickMetrics();
-    const dist = Math.hypot(j.dx, j.dy);
-    const norm = dist / r;
-
-    if (norm < JOY_RELEASE) {
-      j.armed = true;
-      j.dir = null;
-      j.holdTimer = 0;
-      j.repeatStage = 0;
-      return;
-    }
-
-    if (norm < JOY_ACTIVATE) return;
-
-    const ang = Math.atan2(j.dy, j.dx);
-    let secDir = null;
-    if (ang >= -2.30 && ang <= -0.84) secDir = 'U';
-    else if (ang <= -2.44 || ang >= 2.53) secDir = 'L';
-    else if (ang >= -0.70 && ang <= 0.61) secDir = 'R';
-
-    if (!secDir) {
-      j.dir = null;
-      j.holdTimer = 0;
-      j.repeatStage = 0;
-      return;
-    }
-
-    if (triggerImmediately && (j.armed || secDir !== j.dir)) {
-      j.armed = false;
-      j.dir = secDir;
-      j.holdTimer = 0;
-      j.repeatStage = 0;
-      queueMove(secDir);
-      haptic(8);
-    }
   }
 
   function startTwoFingerPinch() {
@@ -2050,7 +2010,7 @@
     const dist = Math.max(24, Math.hypot(p1.x - p0.x, p1.y - p0.y));
     const midX = (p0.x + p1.x) * 0.5;
     const midY = (p0.y + p1.y) * 0.5;
-    resetJoystick();
+    resetMobileKey();
     mobile.playTouch = null;
     mobile.lastTap = null;
     skipIntro();
@@ -2114,7 +2074,7 @@
     clearMobileGestures();
   });
 
-  // Mobile Touch Input Branch (Landscape-only: bottom-left joystick, 2-finger hold pinch, double-tap undo, 7s hold reset)
+  // Mobile Touch Input Branch (Landscape-only: bottom-left 3 directional keys, 2-finger hold pinch, double-tap undo, 3s hold reset)
   function enableMobileBranchIfNeeded() {
     if (!isMobile) {
       isMobile = true;
@@ -2159,21 +2119,20 @@
     // Single finger down
     const t = e.changedTouches[0];
     if (!t) return;
-    const { cx, cy, grabR } = getJoystickMetrics();
-    const dJoy = Math.hypot(t.clientX - cx, t.clientY - cy);
+    const hitDir = hitTestMobileKeypad(t.clientX, t.clientY);
 
-    if (dJoy <= grabR) {
+    if (hitDir || isInsideMobileKeypadZone(t.clientX, t.clientY)) {
       mobile.playTouch = null;
       mobile.lastTap = null;
-      mobile.joy.touchId = t.identifier;
-      mobile.joy.active = true;
-      mobile.joy.dx = t.clientX - cx;
-      mobile.joy.dy = t.clientY - cy;
-      mobile.joy.armed = true;
-      mobile.joy.dir = null;
-      mobile.joy.holdTimer = 0;
-      mobile.joy.repeatStage = 0;
-      evaluateJoystickInput(true);
+      mobile.key.touchId = t.identifier;
+      mobile.key.active = true;
+      mobile.key.dir = hitDir;
+      mobile.key.holdTimer = 0;
+      mobile.key.repeatStage = 0;
+      if (hitDir) {
+        queueMove(hitDir);
+        haptic(8);
+      }
     } else {
       mobile.playTouch = {
         id: t.identifier,
@@ -2210,13 +2169,19 @@
 
     if (mobile.waitingAllUp) return;
 
-    if (mobile.joy.active && mobile.joy.touchId !== null) {
-      const jt = mobile.touches.get(mobile.joy.touchId);
-      if (jt) {
-        const { cx, cy } = getJoystickMetrics();
-        mobile.joy.dx = jt.x - cx;
-        mobile.joy.dy = jt.y - cy;
-        evaluateJoystickInput(true);
+    if (mobile.key.active && mobile.key.touchId !== null) {
+      const kt = mobile.touches.get(mobile.key.touchId);
+      if (kt) {
+        const hitDir = hitTestMobileKeypad(kt.x, kt.y);
+        if (hitDir !== mobile.key.dir) {
+          mobile.key.dir = hitDir;
+          mobile.key.holdTimer = 0;
+          mobile.key.repeatStage = 0;
+          if (hitDir) {
+            queueMove(hitDir);
+            haptic(8);
+          }
+        }
       }
     }
 
@@ -2241,8 +2206,8 @@
       const t = e.changedTouches[i];
       mobile.touches.delete(t.identifier);
 
-      if (mobile.joy.active && t.identifier === mobile.joy.touchId) {
-        resetJoystick();
+      if (mobile.key.active && t.identifier === mobile.key.touchId) {
+        resetMobileKey();
       }
 
       if (mobile.playTouch && t.identifier === mobile.playTouch.id) {
@@ -2279,7 +2244,7 @@
 
     if (mobile.touches.size === 0) {
       mobile.waitingAllUp = false;
-      resetJoystick();
+      resetMobileKey();
       mobile.playTouch = null;
     }
   }
@@ -2369,7 +2334,7 @@
       } else if (item.type === 'spawnAltar') {
         wctx.drawImage(getSpawnAltarSprite(), item.x * T, (H - 1 - (item.y + item.h - 1)) * T);
       } else if (item.type === 'awdRelief') {
-        const spr = isMobile ? getMobileJoystickReliefSprite(item.zone) : getAwdReliefSprite(item.zone);
+        const spr = isMobile ? getMobileKeypadReliefSprite(item.zone) : getAwdReliefSprite(item.zone);
         wctx.drawImage(spr, item.x * T, (H - 1 - (item.y + item.h - 1)) * T);
       } else if (item.type === 'niche' && !isSolid(item.x, item.y)) {
         wctx.drawImage(getNicheSprite(item.zone, item.kind), item.x * T, (H - 1 - item.y) * T);
@@ -2613,39 +2578,22 @@
     }
 
     if (isMobile) {
-      // Smooth joystick thumbstick puck visual offset
-      const jm = getJoystickMetrics();
-      const maxVis = jm.r * 0.78;
-      let tdx = 0;
-      let tdy = 0;
-      if (mobile.joy.active && !portraitPaused) {
-        const d = Math.hypot(mobile.joy.dx, mobile.joy.dy);
-        if (d > 0.001) {
-          const cl = Math.min(d, maxVis);
-          tdx = (mobile.joy.dx / d) * cl;
-          tdy = (mobile.joy.dy / d) * cl;
-        }
-      }
-      const jLerp = 1 - Math.exp(-(mobile.joy.active ? 26 : 16) * dt);
-      mobile.joy.visDx += (tdx - mobile.joy.visDx) * jLerp;
-      mobile.joy.visDy += (tdy - mobile.joy.visDy) * jLerp;
-
-      // Calm, low-sensitivity hold auto-repeat while joystick remains deflected
-      if (!portraitPaused && mobile.joy.active && mobile.joy.dir && !mobile.pinch.active && !state.won && !state.act1Replay.active && !(activeAnim && activeAnim.kind === 'death')) {
-        mobile.joy.holdTimer += dt;
-        const threshold = mobile.joy.repeatStage === 0 ? JOY_HOLD_INITIAL : JOY_HOLD_REPEAT;
-        if (mobile.joy.holdTimer >= threshold) {
-          mobile.joy.holdTimer -= threshold;
-          mobile.joy.repeatStage = 1;
+      // Calm auto-repeat while a directional button stays held
+      if (!portraitPaused && mobile.key.active && mobile.key.dir && !mobile.pinch.active && !state.won && !state.act1Replay.active && !(activeAnim && activeAnim.kind === 'death')) {
+        mobile.key.holdTimer += dt;
+        const threshold = mobile.key.repeatStage === 0 ? KEY_HOLD_INITIAL : KEY_HOLD_REPEAT;
+        if (mobile.key.holdTimer >= threshold) {
+          mobile.key.holdTimer -= threshold;
+          mobile.key.repeatStage = 1;
           if (inputQueue.length === 0) {
-            queueMove(mobile.joy.dir);
+            queueMove(mobile.key.dir);
             haptic(6);
           }
         }
       }
 
-      // Single-finger long-press (> 7 seconds) anywhere on playfield -> full reset
-      if (!portraitPaused && mobile.playTouch && !mobile.playTouch.moved && !mobile.playTouch.resetFired && !mobile.pinch.active && !mobile.joy.active) {
+      // Single-finger long-press (> 3 seconds) anywhere on playfield -> full reset
+      if (!portraitPaused && mobile.playTouch && !mobile.playTouch.moved && !mobile.playTouch.resetFired && !mobile.pinch.active && !mobile.key.active) {
         const holdSec = tSec - mobile.playTouch.startTime;
         if (holdSec >= MOBILE_RESET_HOLD_SEC) {
           const rx = mobile.playTouch.curX;
@@ -3477,105 +3425,95 @@
       ctx.restore();
     }
 
-    // 15. Mobile Branch Canvas Overlays (Bottom-Left Translucent Joystick, 7s Hold Reset Ring, Tap Ripples, Landscape Lock)
+    // 15. Mobile Branch Canvas Overlays (Bottom-Left 3 Translucent Keys, 3s Hold Reset Ring, Tap Ripples, Landscape Lock)
     if (isMobile) {
       if (isMobilePortrait()) {
         drawMobilePortraitOverlay(tSec);
       } else {
         drawMobileScreenRipples();
         if (!state.act1Replay.active) {
-          drawMobileJoystick();
+          drawMobileKeypad();
         }
         drawMobileHoldResetRing(tSec);
       }
     }
   }
 
-  function drawMobileJoystick() {
-    const { cx, cy, r } = getJoystickMetrics();
-    const active = mobile.joy.active;
-    const dir = mobile.joy.dir;
+  function traceRoundedRect(x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+
+  function drawMobileKeypad() {
+    const { buttons } = getMobileKeypadLayout();
     const ink = strideInk(jelly.displayS);
-    const baseAlpha = active ? 0.44 : 0.22;
 
     ctx.save();
+    for (const b of buttons) {
+      const pressed = mobile.key.active && mobile.key.dir === b.dir;
+      const dy = pressed ? 1.5 : 0;
+      const bx = b.x;
+      const by = b.y + dy;
+      const r = Math.round(b.w * 0.20);
 
-    // Subtle frosted obsidian circular base
-    ctx.fillStyle = active ? 'rgba(10, 14, 22, 0.34)' : 'rgba(10, 14, 22, 0.20)';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fill();
+      // Subtle translucent stone keycap body
+      traceRoundedRect(bx, by, b.w, b.h, r);
+      ctx.fillStyle = pressed ? `rgba(${ink.rgb}, 0.26)` : 'rgba(10, 14, 22, 0.28)';
+      ctx.fill();
 
-    // Outer monochrome stone hairline ring
-    ctx.strokeStyle = `rgba(176, 192, 214, ${baseAlpha})`;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
+      // Clean monochrome hairline border (illuminates in current stride ink when pressed)
+      ctx.strokeStyle = pressed ? ink.hex : 'rgba(176, 192, 214, 0.30)';
+      ctx.lineWidth = pressed ? 1.8 : 1.3;
+      ctx.stroke();
 
-    // Quiet inner deadzone reference ring (visualizes the calm low-sensitivity threshold)
-    ctx.strokeStyle = `rgba(154, 170, 192, ${active ? 0.24 : 0.12})`;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 4]);
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * JOY_ACTIVATE, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.setLineDash([]);
+      // Quiet top catch-light bevel line
+      ctx.strokeStyle = pressed ? 'rgba(255, 255, 255, 0.24)' : 'rgba(220, 232, 248, 0.12)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(bx + r, by + 1.5);
+      ctx.lineTo(bx + b.w - r, by + 1.5);
+      ctx.stroke();
 
-    // 3 cardinal chevrons ONLY: Left, Up, Right (NO Down — faithful to game rules!)
-    const drawChev = (ax, ay, rot, isLit) => {
+      // Centered geometric directional arrow (Left / Up / Right — NO Down!)
+      const cx = bx + b.w * 0.5;
+      const cy = by + b.h * 0.5;
+      const rot = b.dir === 'L' ? -Math.PI * 0.5 : (b.dir === 'R' ? Math.PI * 0.5 : 0);
+      const aSz = Math.round(b.w * 0.17);
+
       ctx.save();
-      ctx.translate(ax, ay);
+      ctx.translate(cx, cy);
       ctx.rotate(rot);
-      ctx.strokeStyle = isLit ? ink.hex : `rgba(176, 192, 214, ${active ? 0.50 : 0.28})`;
-      ctx.lineWidth = isLit ? 2.2 : 1.5;
+      ctx.strokeStyle = pressed ? ink.hex : 'rgba(196, 210, 228, 0.54)';
+      ctx.lineWidth = pressed ? 2.4 : 1.9;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(-4, 3);
-      ctx.lineTo(0, -2.5);
-      ctx.lineTo(4, 3);
+      ctx.moveTo(-aSz, aSz * 0.38);
+      ctx.lineTo(0, -aSz * 0.62);
+      ctx.lineTo(aSz, aSz * 0.38);
       ctx.stroke();
       ctx.restore();
-    };
-    const tickR = r * 0.77;
-    drawChev(cx, cy - tickR, 0, dir === 'U');
-    drawChev(cx - tickR, cy, -Math.PI * 0.5, dir === 'L');
-    drawChev(cx + tickR, cy, Math.PI * 0.5, dir === 'R');
-
-    // Translucent gliding thumbstick puck
-    const kx = cx + mobile.joy.visDx;
-    const ky = cy + mobile.joy.visDy;
-    const kr = r * 0.34;
-    ctx.fillStyle = dir
-      ? `rgba(${ink.rgb}, 0.34)`
-      : (active ? 'rgba(176, 192, 214, 0.28)' : 'rgba(154, 170, 192, 0.16)');
-    ctx.beginPath();
-    ctx.arc(kx, ky, kr, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = dir ? ink.hex : `rgba(203, 213, 225, ${active ? 0.62 : 0.30})`;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(kx, ky, kr, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Soft glass highlight dot
-    ctx.fillStyle = `rgba(248, 250, 252, ${active ? 0.36 : 0.16})`;
-    ctx.beginPath();
-    ctx.arc(kx - kr * 0.28, ky - kr * 0.28, Math.max(1.5, kr * 0.16), 0, Math.PI * 2);
-    ctx.fill();
-
+    }
     ctx.restore();
   }
 
   function drawMobileHoldResetRing(tSec) {
     const pt = mobile.playTouch;
-    if (!pt || pt.moved || pt.resetFired || mobile.pinch.active || mobile.joy.active) return;
+    if (!pt || pt.moved || pt.resetFired || mobile.pinch.active || mobile.key.active) return;
     const holdSec = tSec - pt.startTime;
     if (holdSec < MOBILE_RESET_SHOW_SEC) return;
 
-    const fade = Math.min(1, (holdSec - MOBILE_RESET_SHOW_SEC) / 0.35);
+    const fade = Math.min(1, (holdSec - MOBILE_RESET_SHOW_SEC) / 0.25);
     const prog = Math.max(0, Math.min(1, (holdSec - MOBILE_RESET_SHOW_SEC) / (MOBILE_RESET_HOLD_SEC - MOBILE_RESET_SHOW_SEC)));
     const x = pt.curX;
     const y = pt.curY;
@@ -3596,18 +3534,18 @@
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.stroke();
 
-    // 6-second subtle stone tick marks around the track
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+    // 3-second subtle stone tick marks around the track
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.34)';
     ctx.lineWidth = 1;
-    for (let i = 0; i < 6; i++) {
-      const a = -Math.PI * 0.5 + (i * Math.PI * 2) / 6;
+    for (let i = 0; i < 3; i++) {
+      const a = -Math.PI * 0.5 + (i * Math.PI * 2) / 3;
       ctx.beginPath();
       ctx.moveTo(x + Math.cos(a) * (r - 4), y + Math.sin(a) * (r - 4));
       ctx.lineTo(x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4));
       ctx.stroke();
     }
 
-    // Sweeping monochrome -> relic-gold progress arc (1s -> 7s)
+    // Sweeping monochrome -> relic-gold progress arc (0.55s -> 3.0s)
     const cr = Math.round(160 + prog * (248 - 160));
     const cg = Math.round(176 + prog * (230 - 176));
     const cb = Math.round(200 + prog * (140 - 200));
